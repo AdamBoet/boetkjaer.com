@@ -7,7 +7,7 @@ name: Mandarin nightly
 
 on:
   schedule:
-    - cron: "0 3 * * *"   # 03:00 UTC = 04:00 Danish winter time (cron is fixed UTC)
+    - cron: "0 2 * * *"   # 02:00 UTC = 03:00 Danish winter time (cron is fixed UTC); the Claude writer routine runs at 01:00 UTC
   workflow_dispatch:
 
 concurrency:

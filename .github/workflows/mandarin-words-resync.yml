@@ -1,11 +1,11 @@
-# After the "Hanzi card authoring review" cloud routine (03:30 UTC) reorders
+# After the "Hanzi card authoring review" cloud routine (02:30 UTC) reorders
 # readings, regroup those cards' example words to match (daily_refresh.py
 # --words-only picks up exactly the cards it changed).
 name: Mandarin words resync
 
 on:
   schedule:
-    - cron: "45 4 * * *"   # 04:45 UTC, after the review routine
+    - cron: "45 3 * * *"   # 03:45 UTC, after the review routine
   workflow_dispatch:
 
 concurrency:

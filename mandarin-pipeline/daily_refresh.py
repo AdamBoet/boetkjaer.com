@@ -2,7 +2,7 @@
 Nightly refresh for cards due today, across hsk3_words, words_phrases
 (source in random_words/idioms), and hanzi_cards. Audio is ElevenLabs v4.
 
-Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 03:00 UTC,
+Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 02:00 UTC,
 plus mandarin-words-resync.yml for --words-only). Nothing runs on the Mac.
 
 Three tiers do the actual content work, split by what each is capable of —
@@ -25,7 +25,7 @@ how they fit together:
 
 2. "Mandarin sentences, screenshots & new HSK cards" cloud routine
    (Claude, via the Supabase MCP connector, on the user's subscription — not
-   an API call from here), 00:00 UTC: reads pending screenshots (writes
+   an API call from here), 01:00 UTC: reads pending screenshots (writes
    word/meaning/sentence to screenshot_queue, status 'extracted'), activates
    new HSK cards with their first sentence, and writes fresh sentence +
    translation text for due hsk3_words/words_phrases cards.
@@ -1755,11 +1755,11 @@ def main():
     args = parser.parse_args()
 
     # The main run creates new hanzi cards before the "Hanzi card authoring
-    # review" routine (03:30 UTC) reorders/prunes their readings, so a new
+    # review" routine (02:30 UTC) reorders/prunes their readings, so a new
     # card's daily_words were grouped for the draft reading order and stayed
     # misaligned until the next night (圈: words grouped juān/juàn/quān, shown
-    # under quān/juàn/juān). A second launchd job
-    # (com.adam.hanzi-words-resync) runs this mode after the routine;
+    # under quān/juàn/juān). A second GitHub
+    # workflow (mandarin-words-resync.yml, 03:45 UTC) runs this mode after it;
     # refresh_hanzi's pronunciation_rechecked_since_words picks up exactly
     # the cards it changed. No heartbeat row or notification — that's the
     # main run's job.
