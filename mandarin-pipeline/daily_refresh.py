@@ -406,8 +406,8 @@ _eleven_state = {"disabled": None, "remaining": None, "used": 0}
 
 
 def _eleven_key() -> str | None:
-    if "ELEVENLABS_API_KEY" in os.environ:
-        return os.environ["ELEVENLABS_API_KEY"]
+    if ENV.get("ELEVENLABS_API_KEY"):  # GitHub Actions secret (trimmed in supabase_helpers)
+        return ENV["ELEVENLABS_API_KEY"]
     from supabase_helpers import load_env
     return load_env(os.path.join(os.path.dirname(__file__), "..", "api keys", ".env.local")).get("ELEVENLABS_API_KEY")
 

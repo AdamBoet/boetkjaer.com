@@ -48,7 +48,9 @@ def load_env(path: str) -> dict:
 
 # The .env file on the Mac; in GitHub Actions the same names come in as
 # environment variables (repository secrets), with the file absent.
-ENV = {**os.environ, **load_env(ENV_PATH)}
+# Values are trimmed of whitespace and quotes the same way load_env does, so a
+# secret pasted as "https://..." (with quotes or a trailing newline) still works.
+ENV = {**{k: v.strip().strip('"').strip("'").strip() for k, v in os.environ.items()}, **load_env(ENV_PATH)}
 SUPABASE_URL = ENV.get("NEXT_PUBLIC_SUPABASE_URL")
 SERVICE_KEY = ENV.get("SUPABASE_SERVICE_ROLE_KEY")
 
