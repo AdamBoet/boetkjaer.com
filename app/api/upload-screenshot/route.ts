@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const { data, error } = await supabaseAdmin
     .from("screenshot_queue")
     .select("id,image_url,created_at")
-    .eq("status", "pending")
+    .in("status", ["pending", "extracted"])  // extracted: read by the Claude routine, card made at the nightly run
     .eq("target_source", targetSource)
     .order("created_at", { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

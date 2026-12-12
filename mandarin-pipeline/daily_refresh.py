@@ -19,17 +19,19 @@ how they fit together:
        tools/hanzi_lookup.js, no generative AI — deliberately mechanical,
        already reliable) + a mechanical first-draft `pronunciation`/`front`/
        `components` for brand-new cards (see tier 3) + all TTS audio.
-     - A local Qwen2.5-1.5B-Instruct GGUF model (llama-cpp-python, no API
-       key) is used in exactly two bootstrap spots — replenish_hsk3_new_cards
-       and process_screenshot_queue — to give a BRAND NEW card (reps=0)
-       some sentence text immediately, since tier 2's routine only looks at
-       reps>0 rows and would otherwise leave it blank for a while. Nowhere
-       else in this file calls the local model anymore.
+     - Since 2026-12-12 new HSK cards and screenshot reading are done by the
+       tier 2 routine too (Claude looks at the screenshot itself); this run
+       just voices them / builds the card. The old Mac-only path (macOS
+       Vision OCR + a local Qwen2.5-1.5B model, in replenish_hsk3_new_cards
+       and the "pending" branch of process_screenshot_queue) is kept only as
+       a manual local fallback and never runs in the cloud.
 
-2. "Mandarin sentence generation" cloud routine (Claude, via the Supabase
-   MCP connector, on the user's subscription — not an API call from here):
-   writes fresh sentence + translation text for due hsk3_words/words_phrases
-   cards, nightly.
+2. "Mandarin sentences, screenshots & new HSK cards" cloud routine
+   (Claude, via the Supabase MCP connector, on the user's subscription — not
+   an API call from here), 00:00 UTC: reads pending screenshots (writes
+   word/meaning/sentence to screenshot_queue, status 'extracted'), activates
+   new HSK cards with their first sentence, and writes fresh sentence +
+   translation text for due hsk3_words/words_phrases cards.
 
 3. "Hanzi card authoring review" cloud routine (same mechanism): reviews
    every hanzi_cards row not yet marked `pronunciation_checked_at` — new or
@@ -708,7 +710,7 @@ def refresh_hsk3(limit=None, settings=None):
     voice = get_setting(settings, "hsk3", "voice")
     cards = sb_select_all(
         "hsk3_words",
-        "select=word,sentence,mod,interval,reps,type,sentence_generated_at,sentence_audio_generated_at",
+        "select=word,known,sentence,mod,interval,reps,type,sentence_generated_at,sentence_audio_generated_at",
     )
     due_today_count = sum(1 for c in cards if is_due_today(c))
     # Gated by is_due_today the same as the old text-generation step was —
@@ -718,7 +720,9 @@ def refresh_hsk3(limit=None, settings=None):
     # same pacing the pipeline always had.
     pending_audio = [
         c for c in cards
-        if is_due_today(c)
+        # New cards (known, never reviewed) get their first sentence from the
+        # Claude routine, which picks them too — voice them right away.
+        if (is_due_today(c) or (c.get("known") and not c.get("reps")))
         and c.get("sentence")
         and (
             not c.get("sentence_audio_generated_at")
@@ -1966,9 +1970,15 @@ def download_image(url: str) -> str:
 def process_screenshot_queue(limit=None, settings=None):
     settings = settings if settings is not None else load_settings()
 
+    # "extracted": the Claude routine has looked at the screenshot and
+    # written word/meaning/sentence/translation — only pinyin, audio and
+    # the card itself are left, which runs anywhere. "pending" rows still
+    # need reading; only a local (Mac) run can do that itself, with OCR +
+    # the local model, so the cloud leaves them for the routine.
+    statuses = "extracted" if CLOUD else "extracted,pending"
     pending = sb_select_all(
         "screenshot_queue",
-        "select=id,storage_path,image_url,attempts,target_source&status=eq.pending",
+        f"select=id,status,storage_path,image_url,attempts,target_source,extracted_word,meaning,sentence,sentence_meaning&status=in.({statuses})",
     )
     if limit is not None:
         pending = pending[:limit]
@@ -1988,15 +1998,20 @@ def process_screenshot_queue(limit=None, settings=None):
         result = {}
 
         def do_it(item=item, qid=qid, result=result, target_source=target_source, voice=voice, max_chars=max_chars):
-            image_path = download_image(item["image_url"])
-            try:
-                raw_text = ocr_image(image_path)
-            finally:
-                os.remove(image_path)
-
-            word, screenshot_meaning = extract_word_and_meaning_from_ocr(raw_text)
-            if not word:
-                raise ValueError(f"could not extract a word from OCR text: {raw_text[:200]!r}")
+            extracted = item.get("status") == "extracted"
+            if extracted:
+                word, screenshot_meaning = (item.get("extracted_word") or "").strip(), item.get("meaning")
+                if not word:
+                    raise ValueError("routine marked the screenshot extracted but left no word")
+            else:
+                image_path = download_image(item["image_url"])
+                try:
+                    raw_text = ocr_image(image_path)
+                finally:
+                    os.remove(image_path)
+                word, screenshot_meaning = extract_word_and_meaning_from_ocr(raw_text)
+                if not word:
+                    raise ValueError(f"could not extract a word from OCR text: {raw_text[:200]!r}")
 
             if word in existing_words:
                 # Not a failure — a legitimate skip, checked across all
@@ -2016,7 +2031,11 @@ def process_screenshot_queue(limit=None, settings=None):
             # Priority: the screenshot's own definition (most authoritative
             # — literally what the dictionary app said for this word/sense)
             # > CC-CEDICT's generic first sense > LLM guess as a last resort.
-            meaning = screenshot_meaning or lookup_word_meaning(word) or generate_meaning(word, idiom_style=(target_source == "idioms"))
+            meaning = screenshot_meaning or lookup_word_meaning(word)
+            if not meaning:
+                if CLOUD:
+                    raise ValueError(f"no meaning for {word!r} (routine left none, CC-CEDICT has none)")
+                meaning = generate_meaning(word, idiom_style=(target_source == "idioms"))
             if target_source == "idioms":
                 meaning = clean_idiom_meaning(meaning)
             note_id = next_negative_wp_note_id()
@@ -2051,10 +2070,14 @@ def process_screenshot_queue(limit=None, settings=None):
             # a fresh reps=0 card is invisible to refresh_words_phrases()'s
             # due-cycle scan indefinitely (is_due_today() returns False for
             # reps==0), same shape as today's hanzi_cards daily_words bug.
-            sentence = generate_sentence(word, meaning, max_chars, richer=(target_source == "random_words"))
+            if extracted and item.get("sentence"):
+                sentence, sentence_meaning = item["sentence"], item.get("sentence_meaning") or ""
+            else:
+                sentence = generate_sentence(word, meaning, max_chars, richer=(target_source == "random_words"))
+                sentence_meaning = generate_translation(sentence, word, meaning)
             sb_update_by("words_phrases", "note_id", note_id, {
                 "example": sentence,
-                "example_meaning": generate_translation(sentence, word, meaning),
+                "example_meaning": sentence_meaning,
                 "example_pinyin": generate_pinyin(sentence),
                 "example_audio_url": generate_audio_url(word, sentence, "wordphrase-sentence-audio", str(note_id), voice),
                 "example_generated_at": datetime.now(timezone.utc).isoformat(),
@@ -2309,7 +2332,7 @@ def main():
     # Screenshots (Apple Vision OCR) and brand-new HSK cards (local model)
     # need the Mac: in the cloud run they're left to its --local-only job.
     skip_on_cloud = lambda fn: (lambda _limit, _settings: (0, 0, 0)) if args.cloud else fn
-    screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", skip_on_cloud(process_screenshot_queue), (0, 0, 0))
+    screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", process_screenshot_queue, (0, 0, 0))
     hsk3_ok, hsk3_failed, hsk3_due = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
     hsk3_added, hsk3_add_failed, hsk3_shortfall = run_step("hsk3 replenish", skip_on_cloud(replenish_hsk3_new_cards), (0, 0, 0))
     wp_ok, wp_failed, wp_due = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
