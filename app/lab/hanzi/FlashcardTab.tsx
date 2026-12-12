@@ -1261,7 +1261,7 @@ async function fetchWordSegments(text: string): Promise<WordSegment[] | null> {
 // — a word can have more than one entry (distinct reading + meaning, e.g.
 // 东西 dōngxī "east and west" vs. dōngxi "thing/stuff"), so every entry is
 // shown stacked, same as Pleco/MandarinSpot-style popups.
-// Hanzi-deck characters reviewed at least once. Provided by FlashcardTab
+// Words in any deck (hanzi characters once reviewed). Provided by FlashcardTab
 // via context (the popup is rendered several components deep inside
 // ReviewSession); context still reaches it through the createPortal.
 const LearnedHanziContext = createContext<ReadonlySet<string>>(new Set());
@@ -1280,8 +1280,8 @@ function WordInfoPopup({
   note?: string | null;
 }) {
   const traditional = segment.entries[0]?.traditional;
-  // Keyed by the whole segment word, so only a single character (including
-  // one drilled into inside a multi-character word) can ever match.
+  // Keyed by the whole segment word: a multi-character word matches a deck
+  // word (HSK, random words, idioms), a single character a hanzi card.
   const learned = useContext(LearnedHanziContext).has(segment.word);
   return (
     <div
@@ -2658,13 +2658,6 @@ export default function FlashcardTab({
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  // `cards` is patched live after each grade (HanziDashboard's
-  // handleCardUpdated), so a character's first review shows up immediately.
-  const learnedHanzi = useMemo(
-    () => new Set(cards.filter((c) => !isNeverStudied(c.reps)).map((c) => c.character)),
-    [cards]
-  );
-
   // Space bar = Study Now on the deck-overview screen, mirroring its use
   // as the primary reveal/grade action once inside a review session.
   useEffect(() => {
@@ -2846,6 +2839,18 @@ export default function FlashcardTab({
   const randomWords = useMemo(() => wordsPhrases.filter((w) => w.source === "random_words"), [wordsPhrases]);
   const idioms = useMemo(() => wordsPhrases.filter((w) => w.source === "idioms"), [wordsPhrases]);
 
+  // Everything that gets the green "Learned" check in a lookup popup: a
+  // hanzi character once it has been reviewed (`cards` is patched live after
+  // each grade, so a first review shows up immediately), plus every word in
+  // the other decks: known HSK words, random words and idioms.
+  const learnedWords = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cards) if (!isNeverStudied(c.reps)) set.add(c.character);
+    for (const w of hsk3Known) set.add(w.word);
+    for (const w of wordsPhrases) if (w.word) set.add(w.word.trim());
+    return set;
+  }, [cards, hsk3Known, wordsPhrases]);
+
   const decks = useMemo(
     () => [
       countDeck("hanzi", cards, mounted, newToday.hanzi),
@@ -3025,7 +3030,7 @@ export default function FlashcardTab({
   return (
     <TrackpadModeProvider key={selectedDeck}>
       <GridPrefProvider>
-        <LearnedHanziContext.Provider value={learnedHanzi}>
+        <LearnedHanziContext.Provider value={learnedWords}>
           <ReviewSession
             initialQueue={queue}
             initialPending={pending}
