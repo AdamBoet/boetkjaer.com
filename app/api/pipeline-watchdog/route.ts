@@ -5,10 +5,10 @@ import { sendPushToAll } from "@/lib/push";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-// The nightly mandarin-pipeline refresh (daily_refresh.py) runs locally on
-// a Mac via launchd, not on Vercel — so if the Mac is off/asleep/dead at
-// 4am, the job never starts, and it can't report its own failure (that
-// would require the very process that failed to run). This is the
+// The nightly mandarin-pipeline refresh (daily_refresh.py) runs on GitHub
+// Actions at 03:00 UTC, not on Vercel — if the run never starts (schedule
+// skipped, Actions outage), it can't report its own failure (that would
+// require the very process that failed to run). This is the
 // independent, server-side check: it inspects the pipeline_runs heartbeat
 // table (written by daily_refresh.py at the start/end of every run) and
 // pushes a notification if the most recent run is missing or stuck.

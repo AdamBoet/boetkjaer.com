@@ -1,17 +1,16 @@
 """
-Daily Kokoro-voiced refresh for cards due today, across hsk3_words,
-words_phrases (source in random_words/idioms), and hanzi_cards.
+Nightly refresh for cards due today, across hsk3_words, words_phrases
+(source in random_words/idioms), and hanzi_cards. Audio is ElevenLabs v4.
 
-Runs locally (via launchd, see com.adam.hanzi-sentence-refresh.plist) since
-Kokoro/llama-cpp-python are too heavy to bundle into a Vercel serverless
-function (~500MB limit) — see /Users/adam/.claude/plans/radiant-crunching-avalanche.md.
+Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 03:00 UTC,
+plus mandarin-words-resync.yml for --words-only). Nothing runs on the Mac.
 
 Three tiers do the actual content work, split by what each is capable of —
 keep this list in sync with reality, since it's the one place documenting
 how they fit together:
 
-1. THIS SCRIPT (local, no research/judgment capability, but the only place
-   that can run Kokoro TTS or the local `hanzi` npm/CC-CEDICT corpus):
+1. THIS SCRIPT (no research/judgment capability; does pinyin, ElevenLabs
+   audio and the local `hanzi` npm/CC-CEDICT corpus):
      - hsk3_words/words_phrases: pinyin (jieba + pypinyin) + audio for
        whatever sentence text is already there (refresh_hsk3,
        refresh_words_phrases) — NOT the sentence text itself (see tier 2).
@@ -19,12 +18,10 @@ how they fit together:
        tools/hanzi_lookup.js, no generative AI — deliberately mechanical,
        already reliable) + a mechanical first-draft `pronunciation`/`front`/
        `components` for brand-new cards (see tier 3) + all TTS audio.
-     - Since 2026-12-12 new HSK cards and screenshot reading are done by the
-       tier 2 routine too (Claude looks at the screenshot itself); this run
-       just voices them / builds the card. The old Mac-only path (macOS
-       Vision OCR + a local Qwen2.5-1.5B model, in replenish_hsk3_new_cards
-       and the "pending" branch of process_screenshot_queue) is kept only as
-       a manual local fallback and never runs in the cloud.
+     - New HSK cards and screenshot reading are done by the tier 2 routine
+       too (Claude looks at the screenshot itself); this run just voices
+       them / builds the card. No local models: all AI text comes from the
+       routines, all audio from ElevenLabs.
 
 2. "Mandarin sentences, screenshots & new HSK cards" cloud routine
    (Claude, via the Supabase MCP connector, on the user's subscription — not
@@ -67,14 +64,10 @@ from pypinyin import pinyin, Style
 from pypinyin.contrib.tone_convert import to_tone
 import jieba
 import soundfile as sf
-# llama_cpp, kokoro and Apple's Vision/Quartz are imported where they're used:
-# the cloud run (GitHub Actions, Linux) never needs them, and on the Mac
-# they only load for screenshots / brand-new HSK cards / the Kokoro fallback.
 
 DEFAULT_FACTOR = 2500
 MANDARIN_MEDIA_BUCKET = "mandarin-media"
 
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "models", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
 ANKI_HANZI_ROOT = os.path.dirname(__file__)
 
 # launchd jobs run with a minimal PATH (no /usr/local/bin), so a bare "node"
@@ -108,33 +101,6 @@ def get_new_cards_target(settings: dict, deck: str) -> int:
     mean "replenish nothing" (0), not fall back to a guessed default."""
     value = (settings.get(deck) or {}).get("new_cards")
     return value if value is not None else 0
-
-
-_llm = None
-_kokoro = None
-
-
-def llm():
-    global _llm
-    if _llm is None:
-        from llama_cpp import Llama
-        # generate_translation's multi-turn self-correction (see its own
-        # comment) can grow a conversation across several retries — 512 was
-        # too tight for that: once exceeded, llama.cpp's context-shift
-        # recompute on every subsequent call in the process got so slow the
-        # whole overnight run silently stalled for hours without ever
-        # actually crashing (no error, just near-zero further progress).
-        # 2048 comfortably covers the worst case with real headroom to spare.
-        _llm = Llama(model_path=MODEL_PATH, n_ctx=2048, verbose=False)
-    return _llm
-
-
-def kokoro_pipeline():
-    global _kokoro
-    if _kokoro is None:
-        from kokoro import KPipeline
-        _kokoro = KPipeline(lang_code="z")
-    return _kokoro
 
 
 def sb_update_by(table: str, column: str, value, patch: dict):
@@ -177,181 +143,8 @@ def needs_refresh(card: dict, generated_field: str) -> bool:
     return generated < last_reviewed
 
 
-# --- Generation --------------------------------------------------------
+# --- Pinyin -------------------------------------------------------------
 
-SENTENCE_WORD_CHECK_ATTEMPTS = 5
-
-_DISAMBIG_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
-
-
-def _strip_disambiguation(word: str) -> str:
-    """Some words_phrases entries bake a disambiguation suffix into the
-    word itself (e.g. "花 (verb)", "部 (m.w)") to distinguish senses that
-    share a spelling. That suffix is a display label, not literal text a
-    real Chinese sentence could ever contain — generate_sentence()'s word-
-    presence check needs the bare word only."""
-    return _DISAMBIG_SUFFIX_RE.sub("", word).strip()
-
-
-def _word_present(word: str, sentence: str) -> bool:
-    if word in sentence:
-        return True
-    if 2 <= len(word) <= 3:
-        # Separable verb-object words (离合词) like 打喷嚏 (打+喷嚏), 打电话
-        # (打+电话), 洗澡 (洗+澡), 睡觉 (睡+觉) naturally split with an
-        # aspect/measure particle inserted between the verb and object in
-        # real usage (e.g. 打了个喷嚏), so a strict contiguous-substring
-        # check rejects genuinely correct sentences for this whole class of
-        # words every time. Try every split point (verb may be 1 or 2
-        # characters) with a short gap for the inserted particle.
-        for i in range(1, len(word)):
-            pattern = re.escape(word[:i]) + r".{1,3}" + re.escape(word[i:])
-            if re.search(pattern, sentence):
-                return True
-    return False
-
-
-_LATIN_RE = re.compile(r"[a-zA-Z]")
-
-
-def _echoes_meaning(sentence: str) -> bool:
-    """_word_present() only checks that the target word shows up — it can't
-    tell a real sentence from the model gluing the word onto its own raw
-    English meaning gloss instead of writing one (e.g. 输入's meaning
-    "input; enter; import" reproduced verbatim as
-    '输入"input"; enter; import。'), which trivially passes the word check
-    while being nonsense. A real Chinese sentence is overwhelmingly CJK
-    characters; a gloss dump is overwhelmingly Latin letters. A legitimate
-    loanword (APP, GPS) only ever accounts for a small slice of a real
-    sentence's length, so this only trips on a near-total echo."""
-    letters = _LATIN_RE.findall(sentence)
-    return len(letters) > 6 and len(letters) > len(sentence) * 0.3
-
-
-# A short, concrete difficulty nudge per HSK_LEVEL_ORDER value — kept
-# brief since this small local model already struggles to reliably follow
-# even the base "must include the word" instruction (see the correction
-# loop below), so an elaborate difficulty description would likely just
-# get ignored rather than followed.
-LEVEL_DIFFICULTY_HINT = {
-    "hsk1": "非常简单，只用最基础的词汇和最简单的主谓宾句型",
-    "hsk2": "简单，用基础词汇和简单句型",
-    "hsk3": "中等偏简单，可以用一些日常连接词（因为、所以、但是等）",
-    "hsk4": "中等难度，可以用较丰富的词汇和从句结构",
-    "hsk5": "较难，尽量用更书面、更精确的词汇和复杂一点的句型",
-    "hsk6": "困难，尽量用高级词汇和复杂句型，接近母语者日常表达水平",
-    "hsk7-9": "非常困难，用高级、精确、地道的词汇和复杂句型，接近母语者书面表达水平",
-}
-
-
-def generate_sentence(
-    word: str,
-    meaning: str,
-    max_chars: int = DEFAULT_SETTINGS["sentence_max_chars"],
-    level: str | None = None,
-    richer: bool = False,
-) -> str:
-    prompt = (
-        f"请用一个简短自然的中文句子造句，句子中必须逐字包含\"{word}\"这{len(word)}个字，"
-        f"不能用意思相近的其他词代替。"
-        f"它的意思是：{meaning}。句子要尽量简短，不超过{max_chars}个汉字（不算标点）。"
-    )
-    hint = LEVEL_DIFFICULTY_HINT.get(level) if level else None
-    if hint:
-        prompt += f"句子难度应大致符合：{hint}。字数上限不变，用词的难度换取句子的难度。"
-    elif richer:
-        prompt += "句子可以比最简单、最平淡的示例句稍微丰富一些，不要过于平淡。"
-    prompt += "只输出这句话，不要输出拼音、翻译或其他解释。"
-    # The prompt already says "must include {word}", but this small model
-    # doesn't reliably follow that — it sometimes substitutes a related word
-    # instead (e.g. 赞叹 for 赞美, 驼队 for 骆驼) or just writes an example OF
-    # the meaning without ever using the target word itself (e.g. writing an
-    # actual idiom for the word 成语, or naming a pet for the word 昵称,
-    # instead of using the words "成语"/"昵称"). Some words are a genuine
-    # sticky trap here too (赞美 substituting 赞叹) — same pattern as the
-    # translation echo bug, where blind regeneration didn't help but
-    # multi-turn correction (showing the model its own non-compliant output
-    # as a real conversation turn) did, so use that here too. The correction
-    # stays in Chinese (unlike an earlier English-language version of this
-    # message) to match the rest of the conversation, and names the exact
-    # substitution the model made rather than a generic "that's wrong".
-    messages: list[dict] = [{"role": "user", "content": prompt}]
-    sentence = ""
-    for attempt in range(SENTENCE_WORD_CHECK_ATTEMPTS):
-        out = llm().create_chat_completion(
-            messages=messages,
-            max_tokens=max(20, max_chars * 3),
-            temperature=0.8,
-            repeat_penalty=1.3,
-        )
-        sentence = out["choices"][0]["message"]["content"].strip()
-        if _word_present(word, sentence) and not _echoes_meaning(sentence):
-            return sentence
-        messages.append({"role": "assistant", "content": sentence})
-        if not _word_present(word, sentence):
-            correction = (
-                f"你写的是\"{sentence}\"——这句话里没有\"{word}\"这{len(word)}个字，你用了别的词代替。"
-                f"请重新写一句话，句子中必须一字不差地包含\"{word}\"，不要用同义词或相近的词。"
-            )
-        else:
-            correction = (
-                f"你写的是\"{sentence}\"——你只是把这个词的英文意思抄了一遍，不是一句真正的中文句子。"
-                f"请写一句自然的中文句子，句子中包含\"{word}\"，不要出现任何英文单词、引号或分号。"
-            )
-        messages.append({"role": "user", "content": correction})
-    raise ValueError(f"sentence never included the word {word!r} after {SENTENCE_WORD_CHECK_ATTEMPTS} attempts: {sentence!r}")
-
-
-TRANSLATION_REPAIR_ATTEMPTS = 5
-
-
-def generate_translation(sentence: str, word: str | None = None, meaning: str | None = None) -> str:
-    # A small model can drift on the one word that actually matters most —
-    # e.g. translating 轻视 (contempt/to scorn) as "treats... lightly"
-    # instead of anything conveying disdain. Anchoring the translation to
-    # the word's already-known meaning keeps it from re-guessing that part.
-    hint = f" The word \"{word}\" means \"{meaning}\" — make sure the translation reflects that." if word and meaning else ""
-    prompt = f"Translate this Chinese sentence into natural, simple English.{hint} Output only the translation, nothing else.\n\n{sentence}"
-
-    # Some sentences (often formulaic/idiom-shaped ones, e.g. "X是Y的必经之路")
-    # send the small local model into a degenerate mode where it just echoes
-    # the Chinese back instead of translating — and resending the identical
-    # prompt reliably reproduces the identical failure (measured: 5/5
-    # identical outputs at this temperature). Regenerating a whole new
-    # sentence to dodge this throws away a perfectly good sentence and just
-    # gambles on a different one. Pointing out the mistake in a follow-up
-    # turn instead — showing the model its own bad output as a real
-    # conversation turn — reliably breaks the loop within 1-2 extra turns
-    # (measured: 0/15 failures on a known trap word, vs. 9/15 when the same
-    # correction was embedded in a fresh single-turn prompt instead of an
-    # actual multi-turn exchange — the model needs to see it "said" the bad
-    # output, not just be told about it). This is why llm() needs generous
-    # n_ctx: a real multi-turn conversation across several retries needs
-    # the headroom, or it silently stalls the entire run (see n_ctx comment).
-    messages: list[dict] = [{"role": "user", "content": prompt}]
-    translation = ""
-    for attempt in range(TRANSLATION_REPAIR_ATTEMPTS):
-        out = llm().create_chat_completion(
-            messages=messages,
-            max_tokens=60,
-            temperature=0.3,
-            repeat_penalty=1.3,
-        )
-        translation = out["choices"][0]["message"]["content"].strip()
-        if not _CJK_RE.search(translation):
-            return translation
-        messages.append({"role": "assistant", "content": translation})
-        messages.append({
-            "role": "user",
-            "content": "That is wrong — you just repeated the original Chinese sentence instead of translating it. Write the English translation only, with no Chinese characters at all.",
-        })
-    raise ValueError(f"translation still contains Chinese after {TRANSLATION_REPAIR_ATTEMPTS} attempts: {translation!r}")
-
-
-# pypinyin's phrase dictionary bakes in the spoken tone change (tone sandhi)
-# for 一 and 不 — 一见钟情 comes out "yí jiàn", 大吃一惊 "yì jīng". The decks
-# use dictionary (citation) tones instead, matching the lookup tool and
-# CC-CEDICT, so those two characters are always forced back to yī / bù.
 CITATION_TONES = {"一": "yī", "不": "bù"}
 
 
@@ -388,16 +181,15 @@ def generate_word_pinyin(word: str) -> str:
     return " ".join(_syllables(word))
 
 
-# --- Voice: ElevenLabs first, Kokoro as fallback ---------------------------
+# --- Voice: ElevenLabs ------------------------------------------------------
 #
-# Kokoro (local) mangles tones on single characters and short words, so all
-# audio is voiced by ElevenLabs v4 with two native Mandarin voices, mixed:
-# each clip's voice is picked from a hash of its text, so the same word is
-# always the same voice. Short texts (characters, words) are cached on disk
-# and reused, so a word costs credits once; sentences are new nightly and
-# aren't cached. Any ElevenLabs failure (network, bad key, credits running
-# out) falls back to Kokoro for that clip — a card is never left silent.
-# The key lives in "../api keys/.env.local" (ELEVENLABS_API_KEY), outside git.
+# All audio is ElevenLabs v4 with two native Mandarin voices, one voice per
+# card (picked from a hash of the card's key / first text). Short texts
+# (characters, words) are cached on disk and reused, so a word costs credits
+# once; sentences are new nightly and aren't cached. Any ElevenLabs failure
+# (network, bad key, credits running out) fails that card, which keeps its
+# old audio and is retried next night. The key is the ELEVENLABS_API_KEY
+# GitHub secret (locally: "../api keys/.env.local", outside git).
 
 ELEVEN_MODEL = "eleven_v4"
 ELEVEN_VOICES = ["4VZIsMPtgggwNg7OXbPY", "APSIkVZudNbPAwyPoeVO"]  # James Gao (m), Sage (f)
@@ -437,7 +229,7 @@ def _eleven_available(key: str | None, text: str) -> bool:
         try:
             with _eleven_request("/v1/user/subscription", key) as r:
                 sub = json.load(r)
-        except Exception as e:  # bad key, no network: Kokoro for the whole run
+        except Exception as e:  # bad key, no network: no audio this run
             _eleven_state["disabled"] = f"{type(e).__name__}: {e}"
             return False
         _eleven_state["remaining"] = sub["character_limit"] - sub["character_count"]
@@ -448,7 +240,7 @@ def _eleven_available(key: str | None, text: str) -> bool:
 
 
 def synthesize_eleven(text: str, voice_id: str):
-    """24 kHz float32 samples (same format as Kokoro), or raises."""
+    """24 kHz float32 samples, or raises."""
     import numpy as np
 
     cache_path = None
@@ -488,24 +280,11 @@ def synthesize_eleven(text: str, voice_id: str):
     return pcm.astype(np.float32) / 32767
 
 
-# Set by --cloud: no Kokoro there, so a failed clip fails its card (which
-# keeps its old audio and is retried next night) instead of falling back.
-CLOUD = False
-
-
 def synthesize(text: str, voice: str = DEFAULT_SETTINGS["voice"], speed: float = 1.0, eleven_voice: str | None = None):
-    """`voice`/`speed` are Kokoro's and only matter on the fallback path."""
-    try:
-        return synthesize_eleven(text, eleven_voice or eleven_voice_for(text))
-    except Exception as e:
-        if CLOUD:
-            raise
-        if not _eleven_state.get("warned"):
-            print(f"  (ElevenLabs failed, using Kokoro: {type(e).__name__}: {e})")
-            _eleven_state["warned"] = True
-    for _gs, _ps, audio in kokoro_pipeline()(text, voice=voice, speed=speed):
-        return audio
-    raise RuntimeError(f"Kokoro produced no audio for: {text!r}")
+    """ElevenLabs only. A failed clip fails its card, which keeps its old
+    audio and is retried next night. `voice`/`speed` are leftovers from the
+    old Kokoro voice and are ignored."""
+    return synthesize_eleven(text, eleven_voice or eleven_voice_for(text))
 
 
 def upload_audio(samples, path_prefix: str, key: str) -> str:
@@ -703,9 +482,8 @@ def refresh_hsk3(limit=None, settings=None):
     app/api/mandarin/sentences-due + write-sentence) instead of the local
     1.5B model — this step only fills in pinyin + audio for whatever
     sentence text is already there, whenever it's newer than the audio.
-    (Not used for replenish_hsk3_new_cards's initial sentence on a brand
-    new card — that's low-volume and still needs something immediately,
-    so it keeps using the local model.)"""
+    (Also voices a brand-new card's first sentence, written by the
+    routine.)"""
     settings = settings if settings is not None else load_settings()
     voice = get_setting(settings, "hsk3", "voice")
     cards = sb_select_all(
@@ -1659,62 +1437,6 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
     return created, failed, shortfall
 
 
-HSK_LEVEL_ORDER = ["hsk1", "hsk2", "hsk3", "hsk4", "hsk5", "hsk6", "hsk7-9"]
-
-
-def replenish_hsk3_new_cards(limit=None, settings=None):
-    settings = settings if settings is not None else load_settings()
-    target = get_new_cards_target(settings, "hsk3")
-    max_chars = get_setting(settings, "hsk3", "sentence_max_chars")
-    voice = get_setting(settings, "hsk3", "voice")
-
-    current_new = len(sb_select_all("hsk3_words", "select=word&known=eq.true&or=(reps.eq.0,reps.is.null)"))
-    shortfall = max(0, target - current_new)
-    if limit is not None:
-        shortfall = min(shortfall, limit)
-    print(f"hsk3_words: {current_new} new cards, target {target}, shortfall {shortfall}.")
-    if shortfall == 0:
-        return 0, 0, shortfall
-
-    created = failed = 0
-    for level in HSK_LEVEL_ORDER:
-        if created >= shortfall:
-            break
-        remaining = shortfall - created
-        # Over-fetch for retry headroom without extra round trips per failure.
-        # No ordinal column reflects true intra-level frequency order for an
-        # unrevealed row (note_id is null until known) — word ASC just gives
-        # a stable, deterministic "next," not a curriculum-accurate one.
-        candidates = sb_select(
-            "hsk3_words",
-            f"select=word,meaning&level=eq.{level}&known=eq.false&order=word.asc&limit={remaining * 3}",
-        )
-        for row in candidates:
-            if created >= shortfall:
-                break
-            word, meaning = row["word"], row.get("meaning")
-
-            def do_it(word=word, meaning=meaning, level=level):
-                sentence = generate_sentence(word, meaning or "", max_chars, level=level)
-                sb_update_by("hsk3_words", "word", word, {
-                    "known": True,
-                    "interval": 0, "reps": 0, "lapses": 0, "factor": DEFAULT_FACTOR,
-                    "queue": 0, "due": 0, "type": 0, "mod": int(time.time()),
-                    "sentence": sentence,
-                    "sentence_meaning": generate_translation(sentence, word, meaning),
-                    "sentence_pinyin": generate_pinyin(sentence),
-                    "sentence_audio_url": generate_audio_url(word, sentence, "hsk3-sentence-audio", word, voice),
-                    "sentence_generated_at": datetime.now(timezone.utc).isoformat(),
-                })
-
-            if with_retries(do_it, word, "hsk3_words", word):
-                print(f"  {word} ({level}): now known, initial sentence generated")
-                created += 1
-            else:
-                failed += 1
-    return created, failed, shortfall
-
-
 # --- Screenshot-to-flashcard pipeline (random_words / idioms) -----------
 #
 # Uploaded from a phone via the upload icon on Bøtkjær.com's random_words or
@@ -1749,135 +1471,6 @@ def next_negative_wp_note_id() -> int:
     return note_id
 
 
-def ocr_image(image_path: str) -> str:
-    """Local OCR via macOS Vision framework — no network call, no API key.
-    Returns raw recognized text, one block per line, in Vision's default
-    top-to-bottom ordering. Callers must not assume any particular field
-    order (a dictionary popup's OCR dump mixes the word/pinyin/definition
-    with UI chrome in whatever order Vision detects text blocks) — the LLM
-    extraction step handles that."""
-    import Quartz
-    import Vision
-    from Foundation import NSURL
-
-    url = NSURL.fileURLWithPath_(image_path)
-    source = Quartz.CGImageSourceCreateWithURL(url, None)
-    cg_image = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None)
-
-    request = Vision.VNRecognizeTextRequest.alloc().init()
-    request.setRecognitionLanguages_(["zh-Hans", "zh-Hant", "en-US"])
-    # A dictionary popup is an isolated word, not prose — language
-    # correction is more likely to "fix" a rare-but-correct character into
-    # a common one than to help. Revisit after seeing real screenshots.
-    request.setUsesLanguageCorrection_(False)
-
-    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg_image, {})
-    success, error = handler.performRequests_error_([request], None)
-    if not success:
-        raise RuntimeError(f"Vision OCR failed: {error}")
-
-    lines = []
-    for result in request.results():
-        candidate = result.topCandidates_(1)[0]
-        lines.append(candidate.string())
-    return "\n".join(lines)
-
-
-# A Pleco-style dictionary card's headword line OCRs as the CJK word
-# immediately followed by its own pinyin with no space (e.g. "交易jiaoyi")
-# — measured directly: the small local LLM asked to pick the queried word
-# out of a noisy OCR dump reliably grabs the surrounding example sentence
-# instead (感觉短线交易 for a screenshot that only ever queried 交易), even
-# with an explicit instruction and worked structural description of where
-# the real headword sits. This is a plain regex + a pinyin cross-check
-# instead of asking the LLM to do spatial reasoning it can't reliably do.
-_WORD_PINYIN_LINE_RE = re.compile(r"^([一-鿿]{1,6})([a-zA-Zàáǎāèéěēìíǐīòóǒōùúǔūüǖǘǚǜ]+)$")
-
-
-def _extract_word_from_pinyin_line(raw_text: str) -> str | None:
-    for line in raw_text.splitlines():
-        m = _WORD_PINYIN_LINE_RE.fullmatch(line.strip())
-        if not m:
-            continue
-        candidate, ocr_pinyin = m.group(1), m.group(2)
-        expected = "".join(s[0] for s in pinyin(candidate, style=Style.NORMAL)).lower()
-        if expected == ocr_pinyin.lower():
-            return candidate
-    return None
-
-
-def extract_word_and_meaning_from_ocr(raw_text: str) -> tuple[str | None, str | None]:
-    """Raw OCR text from a dictionary-popup screenshot includes UI chrome
-    (button labels, app name, status bar text) alongside the actual
-    word/pinyin/definition. First tries the deterministic headword+pinyin
-    line match above; only asks the LLM to pick out the target Chinese word
-    (the one being looked up, not any word incidentally appearing inside
-    the definition) when that fails (e.g. a dictionary app whose popup
-    doesn't put word and pinyin on one unspaced line). Also asks the LLM
-    for the definition shown, if present — a real dictionary popup usually
-    shows one, and it's more authoritative than re-deriving one afterward
-    (CC-CEDICT's generic first sense, or the LLM's own guess), since it's
-    literally what the app said for that specific word/sense. Returns
-    (None, None) for a word it can't identify, or (word, None) when no
-    usable definition is visible in the OCR text — callers fall through to
-    lookup_word_meaning()/generate_meaning() then."""
-    # A non-dictionary-popup screenshot (a random photo, a blank/noise
-    # image) often OCRs to nothing at all — measured: the LLM hallucinated
-    # a plausible-looking word ("查询", "query/search") rather than
-    # admitting it found nothing, when asked to extract a word from empty
-    # input. Short-circuit before the LLM ever sees an empty prompt.
-    if not raw_text.strip():
-        return None, None
-
-    deterministic_word = _extract_word_from_pinyin_line(raw_text)
-    prompt = (
-        f"下面是一张词典查询截图经过OCR识别出的文字，混有界面按钮文字、应用名称、"
-        f"以及一整句被查询词语所在的原文/例句等无关内容。这类截图通常同时包含："
-        f"(a) 一整句原文或例句，其中被查询的词会被高亮标出，字体可能很大；"
-        f"(b) 词典释义卡片，卡片开头是被查询的确切词语（通常只有1到4个字），"
-        f"紧跟着这个词的拼音注音，然后是词性（VERB/NOUN等）和英文释义。\n\n"
-        f"请完成两件事：\n"
-        f"1. 找出词典释义卡片里作为词条标题的那个确切词语——就是紧跟在拼音注音"
-        f"前面的那几个字。不要输出它所在的那一整句原文或例句，也不要输出比"
-        f"这个词条标题更长的短语，即使那句话里的字体更大更醒目。\n"
-        f"2. 把词典释义卡片里这个词的释义整理成简短的英文释义；"
-        f"如果截图里根本没有释义卡片，就写\"无\"。\n\n"
-        f"严格按照这个格式输出，不要输出其他任何文字：\n"
-        f"词语：<词语>\n"
-        f"释义：<英文释义或\"无\">\n\n"
-        f"OCR识别文字：\n{raw_text}"
-    )
-    out = llm().create_chat_completion(
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=80,
-        temperature=0.0,
-    )
-    text = out["choices"][0]["message"]["content"].strip()
-
-    word_match = re.search(r"词语[：:]\s*(\S+)", text)
-    word = word_match.group(1).strip() if word_match else None
-    if word and not _CJK_RE.fullmatch(word):
-        word = None
-    # The deterministic headword+pinyin match is more trustworthy than the
-    # LLM's own answer whenever it fired — override rather than only using
-    # it as a fallback, since the LLM picks the wrong span even when it
-    # technically "succeeds" (returns something that passes the CJK check).
-    if deterministic_word:
-        word = deterministic_word
-
-    meaning_match = re.search(r"释义[：:]\s*(.+)", text)
-    meaning = meaning_match.group(1).strip() if meaning_match else None
-    if meaning in (None, "无", ""):
-        meaning = None
-    elif _CJK_RE.search(meaning):
-        # Ignored the "English" instruction — safer to discard than store a
-        # non-English value in an English-only field; the fallback chain
-        # supplies one instead.
-        meaning = None
-
-    return word, meaning
-
-
 def clean_idiom_meaning(meaning: str) -> str:
     """CC-CEDICT tags most chengyu entries with a trailing "(idiom)" or
     "(proverb)" (e.g. "dripping water penetrates the stone (idiom);
@@ -1908,77 +1501,14 @@ def lookup_word_meaning(word: str) -> str | None:
     return data.get("meaning")
 
 
-def generate_meaning(word: str, idiom_style: bool = False) -> str:
-    """LLM fallback for a word CC-CEDICT has no entry for. Same CJK-leak
-    problem as generate_translation — asking for "English only" isn't
-    reliably followed by this small model (measured: it answered entirely
-    in Chinese for 内卷, ignoring the instruction) — so this needs the same
-    detect-and-retry-with-multi-turn-correction fix, not just a bigger
-    "please" in the prompt.
-
-    idiom_style asks for "literal translation (figurative meaning)" —
-    matching CC-CEDICT's own convention for chengyu it does have an entry
-    for (e.g. "dripping water penetrates the stone (idiom); constant
-    perseverance yields success") — needed specifically for the idioms
-    deck's longer 谚语/sayings CC-CEDICT usually has no entry for at all, so
-    this LLM fallback is their only source; a bare figurative gloss alone
-    (e.g. just "to achieve great success" for 鲤鱼跃龙门) drops the literal
-    image that's half the point of learning the saying."""
-    if idiom_style:
-        prompt = (
-            f"用简短的英文解释中文成语/谚语\"{word}\"的意思，格式必须是："
-            f"先给出直译，再在括号里给出它的比喻/实际含义。例如\"水滴石穿\"的"
-            f"释义要写成\"dripping water wears through a stone (constant "
-            f"perseverance yields success)\"这样的格式。只输出这一行英文释"
-            f"义，不要输出拼音、例句或中文。"
-        )
-    else:
-        prompt = f"用简短的英文解释中文词语\"{word}\"的意思，就像词典释义一样简洁。只输出英文释义，不要输出拼音或例句。"
-    messages: list[dict] = [{"role": "user", "content": prompt}]
-    meaning = ""
-    for attempt in range(TRANSLATION_REPAIR_ATTEMPTS):
-        out = llm().create_chat_completion(
-            messages=messages,
-            max_tokens=70,
-            temperature=0.3,
-        )
-        meaning = out["choices"][0]["message"]["content"].strip()
-        # Naturally quoting the word itself (e.g. '"内卷" refers to...') is
-        # normal for a definition, not a leak — check for CJK outside that.
-        if not _CJK_RE.search(meaning.replace(word, "")):
-            return meaning
-        messages.append({"role": "assistant", "content": meaning})
-        messages.append({
-            "role": "user",
-            "content": "That is wrong — you answered in Chinese instead of English. Write the English definition only, with no Chinese characters at all.",
-        })
-    raise ValueError(f"meaning still contains Chinese after {TRANSLATION_REPAIR_ATTEMPTS} attempts: {meaning!r}")
-
-
-def download_image(url: str) -> str:
-    """Plain HTTP GET (not sb_request, which always json.loads()s the body
-    and would break on binary) to a temp file for Vision to read."""
-    fd, path = tempfile.mkstemp(suffix=".jpg")
-    os.close(fd)
-    req = urllib.request.Request(url)
-    with urllib.request.urlopen(req, timeout=30, context=_SSL_CTX) as resp:
-        with open(path, "wb") as f:
-            f.write(resp.read())
-    return path
-
-
 def process_screenshot_queue(limit=None, settings=None):
     settings = settings if settings is not None else load_settings()
 
-    # "extracted": the Claude routine has looked at the screenshot and
-    # written word/meaning/sentence/translation — only pinyin, audio and
-    # the card itself are left, which runs anywhere. "pending" rows still
-    # need reading; only a local (Mac) run can do that itself, with OCR +
-    # the local model, so the cloud leaves them for the routine.
-    statuses = "extracted" if CLOUD else "extracted,pending"
+    # Only "extracted" rows: the Claude routine has looked at the screenshot
+    # and written word/meaning/sentence/translation. "pending" ones wait for it.
     pending = sb_select_all(
         "screenshot_queue",
-        f"select=id,status,storage_path,image_url,attempts,target_source,extracted_word,meaning,sentence,sentence_meaning&status=in.({statuses})",
+        "select=id,status,storage_path,image_url,attempts,target_source,extracted_word,meaning,sentence,sentence_meaning&status=eq.extracted",
     )
     if limit is not None:
         pending = pending[:limit]
@@ -1998,20 +1528,11 @@ def process_screenshot_queue(limit=None, settings=None):
         result = {}
 
         def do_it(item=item, qid=qid, result=result, target_source=target_source, voice=voice, max_chars=max_chars):
-            extracted = item.get("status") == "extracted"
-            if extracted:
-                word, screenshot_meaning = (item.get("extracted_word") or "").strip(), item.get("meaning")
-                if not word:
-                    raise ValueError("routine marked the screenshot extracted but left no word")
-            else:
-                image_path = download_image(item["image_url"])
-                try:
-                    raw_text = ocr_image(image_path)
-                finally:
-                    os.remove(image_path)
-                word, screenshot_meaning = extract_word_and_meaning_from_ocr(raw_text)
-                if not word:
-                    raise ValueError(f"could not extract a word from OCR text: {raw_text[:200]!r}")
+            word, screenshot_meaning = (item.get("extracted_word") or "").strip(), item.get("meaning")
+            if not word:
+                raise ValueError("routine marked the screenshot extracted but left no word")
+            if not item.get("sentence"):
+                raise ValueError("routine marked the screenshot extracted but left no sentence")
 
             if word in existing_words:
                 # Not a failure — a legitimate skip, checked across all
@@ -2028,14 +1549,11 @@ def process_screenshot_queue(limit=None, settings=None):
                 result["skipped"] = word
                 return
 
-            # Priority: the screenshot's own definition (most authoritative
-            # — literally what the dictionary app said for this word/sense)
-            # > CC-CEDICT's generic first sense > LLM guess as a last resort.
+            # Priority: the screenshot's own definition (what the dictionary
+            # app said for this word/sense) > CC-CEDICT's generic first sense.
             meaning = screenshot_meaning or lookup_word_meaning(word)
             if not meaning:
-                if CLOUD:
-                    raise ValueError(f"no meaning for {word!r} (routine left none, CC-CEDICT has none)")
-                meaning = generate_meaning(word, idiom_style=(target_source == "idioms"))
+                raise ValueError(f"no meaning for {word!r} (routine left none, CC-CEDICT has none)")
             if target_source == "idioms":
                 meaning = clean_idiom_meaning(meaning)
             note_id = next_negative_wp_note_id()
@@ -2070,11 +1588,7 @@ def process_screenshot_queue(limit=None, settings=None):
             # a fresh reps=0 card is invisible to refresh_words_phrases()'s
             # due-cycle scan indefinitely (is_due_today() returns False for
             # reps==0), same shape as today's hanzi_cards daily_words bug.
-            if extracted and item.get("sentence"):
-                sentence, sentence_meaning = item["sentence"], item.get("sentence_meaning") or ""
-            else:
-                sentence = generate_sentence(word, meaning, max_chars, richer=(target_source == "random_words"))
-                sentence_meaning = generate_translation(sentence, word, meaning)
+            sentence, sentence_meaning = item["sentence"], item.get("sentence_meaning") or ""
             sb_update_by("words_phrases", "note_id", note_id, {
                 "example": sentence,
                 "example_meaning": sentence_meaning,
@@ -2238,26 +1752,7 @@ def main():
         "--words-only", action="store_true",
         help="only regenerate hanzi daily_words (run after the authoring review routine)",
     )
-    parser.add_argument(
-        "--cloud", action="store_true",
-        help="GitHub Actions run: no Kokoro fallback, and skip the steps that need the Mac "
-             "(screenshot OCR and brand-new HSK cards, which use Apple Vision / the local model)",
-    )
-    parser.add_argument(
-        "--local-only", action="store_true",
-        help="Mac job: only the steps the cloud run skips (screenshots, new HSK cards); "
-             "no heartbeat or notification, that's the cloud run's job",
-    )
     args = parser.parse_args()
-    global CLOUD
-    CLOUD = args.cloud
-
-    if args.local_only:
-        settings = load_settings()
-        s_ok, s_failed, s_count = process_screenshot_queue(args.limit, settings)
-        h_added, h_failed, _ = replenish_hsk3_new_cards(args.limit, settings)
-        print(f"local-only: screenshots {s_ok} ok / {s_failed} failed, hsk3 new cards +{h_added} ({h_failed} failed).")
-        return
 
     # The main run creates new hanzi cards before the "Hanzi card authoring
     # review" routine (03:30 UTC) reorders/prunes their readings, so a new
@@ -2329,12 +1824,11 @@ def main():
                 print(f"  Failure notification itself failed: {e}")
         raise
 
-    # Screenshots (Apple Vision OCR) and brand-new HSK cards (local model)
-    # need the Mac: in the cloud run they're left to its --local-only job.
-    skip_on_cloud = lambda fn: (lambda _limit, _settings: (0, 0, 0)) if args.cloud else fn
     screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", process_screenshot_queue, (0, 0, 0))
     hsk3_ok, hsk3_failed, hsk3_due = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
-    hsk3_added, hsk3_add_failed, hsk3_shortfall = run_step("hsk3 replenish", skip_on_cloud(replenish_hsk3_new_cards), (0, 0, 0))
+    # New HSK cards are picked and given their first sentence by the Claude
+    # routine; refresh_hsk3 above voices them.
+    hsk3_added, hsk3_add_failed, hsk3_shortfall = 0, 0, 0
     wp_ok, wp_failed, wp_due = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
     # Before the hanzi refresh, so a card that just gained a reading gets its
     # example words regrouped in the same run.
@@ -2367,7 +1861,7 @@ def main():
     if steps_crashed:
         parts.append(f"crashed: {', '.join(steps_crashed)}")
     if _eleven_state["disabled"]:
-        parts.append(f"voice fell back to Kokoro ({_eleven_state['disabled']})")
+        parts.append(f"no audio: ElevenLabs unavailable ({_eleven_state['disabled']})")
     else:
         parts.append(f"ElevenLabs {_eleven_state['used']} credits")
     elapsed_min = round((datetime.now(timezone.utc) - run_started).total_seconds() / 60)
