@@ -1,10 +1,11 @@
 "use client";
 
-import { Fragment, useState, useEffect, useRef } from "react";
+import { Fragment, useMemo, useState, useEffect, useRef } from "react";
 import { useTheme } from "next-themes";
 import { type HanziCard } from "./CharacterGrid";
-import Hsk3Grid, { type Hsk3Coverage } from "./Hsk3Grid";
-import FlashcardTab, { type WordPhrase, type DeckKey, type CardStatPatch } from "./FlashcardTab";
+import Hsk3Grid, { type Hsk3Coverage, LEVELS } from "./Hsk3Grid";
+import FlashcardTab, { type WordPhrase, type DeckKey, type CardStatPatch, isNeverStudied } from "./FlashcardTab";
+import { LearnedWordsProvider } from "./WordLookup";
 import HanziTab from "./HanziTab";
 import BrowseTab from "./BrowseTab";
 import StatsTab from "./StatsTab";
@@ -199,6 +200,19 @@ export default function HanziDashboard({
   const [cards, setCards] = useState(initialCards);
   const [hsk3Coverage, setHsk3Coverage] = useState(initialHsk3Coverage);
   const [wordsPhrases, setWordsPhrases] = useState(initialWordsPhrases);
+
+  // Words that get the green "Learned" check in any lookup popup, on every
+  // tab: a hanzi character once reviewed, plus every known HSK word and every
+  // random word and idiom. Rebuilt from the live state, so a first review or
+  // a newly known HSK word shows up straight away.
+  const learnedWords = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cards) if (!isNeverStudied(c.reps)) set.add(c.character);
+    for (const { key } of LEVELS)
+      for (const w of hsk3Coverage.levels[key] ?? []) if (w.known) set.add(w.word);
+    for (const w of wordsPhrases) if (w.word) set.add(w.word.trim());
+    return set;
+  }, [cards, hsk3Coverage, wordsPhrases]);
   const [loading, setLoading] = useState(false);
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -661,6 +675,7 @@ export default function HanziDashboard({
   });
 
   return (
+    <LearnedWordsProvider words={learnedWords}>
     <div className="w-full space-y-8 -mt-20 pt-4 md:mt-0 md:pt-0">
       <NotificationPrompt />
       {!reviewing && (
@@ -738,5 +753,6 @@ export default function HanziDashboard({
 
       {tab === "stats" && <StatsTab cards={cards} hsk3Coverage={hsk3Coverage} wordsPhrases={wordsPhrases} />}
     </div>
+    </LearnedWordsProvider>
   );
 }

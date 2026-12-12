@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { ClickableHanziWord } from "./FlashcardTab";
+import { ClickableHanziWord } from "./WordLookup";
 
 const SUGGEST_DELAY_MS = 300;
 
