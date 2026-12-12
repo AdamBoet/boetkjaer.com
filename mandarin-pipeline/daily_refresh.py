@@ -2117,6 +2117,8 @@ def send_notification(title: str, body: str):
     if not vapid_private or not vapid_subject:
         print("  (skipping notification — VAPID keys not set in .env)")
         return
+    if not re.match(r"^(mailto|https):", vapid_subject):
+        vapid_subject = f"mailto:{vapid_subject}"
 
     subs = sb_select("push_subscriptions", "select=endpoint,p256dh,auth&app=eq.mandarin")
     for sub in subs:
@@ -2136,6 +2138,8 @@ def send_notification(title: str, body: str):
                 sb_request("DELETE", f"/rest/v1/push_subscriptions?endpoint=eq.{urllib.parse.quote(sub['endpoint'], safe='')}")
             else:
                 print(f"  Notification failed: {e}")
+        except Exception as e:  # bad VAPID config must not fail a finished run
+            print(f"  Notification failed: {type(e).__name__}: {e}")
 
 
 def build_deck_summary(settings: dict) -> tuple[str, int, int]:
