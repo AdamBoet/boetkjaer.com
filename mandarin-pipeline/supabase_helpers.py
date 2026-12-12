@@ -50,8 +50,25 @@ def load_env(path: str) -> dict:
 # environment variables (repository secrets), with the file absent.
 # Values are trimmed of whitespace and quotes the same way load_env does, so a
 # secret pasted as "https://..." (with quotes or a trailing newline) still works.
-ENV = {**{k: v.strip().strip('"').strip("'").strip() for k, v in os.environ.items()}, **load_env(ENV_PATH)}
-SUPABASE_URL = ENV.get("NEXT_PUBLIC_SUPABASE_URL")
+def _clean_env(name: str, value: str) -> str:
+    value = value.strip().strip('"').strip("'").strip()
+    if value.startswith(f"{name}="):  # whole "NAME=value" line pasted as the value
+        value = value[len(name) + 1:].strip().strip('"').strip("'").strip()
+    return value
+
+
+def _normalize_supabase_url(url: str | None) -> str | None:
+    """Accepts https://ref.supabase.co, ref.supabase.co or just the ref."""
+    if not url:
+        return url
+    url = url.rstrip("/")
+    if not re.match(r"^https?://", url):
+        url = "https://" + (url if "." in url else f"{url}.supabase.co")
+    return url
+
+
+ENV = {**{k: _clean_env(k, v) for k, v in os.environ.items()}, **load_env(ENV_PATH)}
+SUPABASE_URL = _normalize_supabase_url(ENV.get("NEXT_PUBLIC_SUPABASE_URL"))
 SERVICE_KEY = ENV.get("SUPABASE_SERVICE_ROLE_KEY")
 
 if not SUPABASE_URL or not SERVICE_KEY:

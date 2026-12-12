@@ -544,15 +544,14 @@ def trim_silence(audio, threshold: float = 0.01):
 
 
 def concat_with_pauses(texts: list[str], voice: str = DEFAULT_SETTINGS["voice"], speeds: list[float] | None = None,
-                       one_voice: bool = False):
-    """`one_voice`: the whole clip in the first text's ElevenLabs voice (a
-    word and its sentence); otherwise each text keeps its own voice, so a
-    word list mixes voices and every word reuses its cached clip."""
+                       voice_key: str | None = None):
+    """The whole clip is one ElevenLabs voice: one voice per card, chosen
+    from `voice_key` (the card's key) or else the first text."""
     import numpy as np
 
     pause = np.zeros(int(24000 * 0.75), dtype=np.float32)
     parts = []
-    clip_voice = eleven_voice_for(texts[0]) if one_voice and texts else None
+    clip_voice = eleven_voice_for(voice_key or texts[0]) if texts else None
     for i, text in enumerate(texts):
         if i > 0:
             parts.append(pause)
@@ -578,12 +577,12 @@ def generate_audio_url(word: str, sentence: str, path_prefix: str, key: str, voi
     sentence, so the standalone word is slowed down slightly to compensate.
     0.9 is a measured floor — anything below it (tested 0.8, 0.85) makes
     Kokoro stutter the first syllable of a short word (e.g. "zh-zhaopin")."""
-    return upload_audio(concat_with_pauses([spoken_word(word), sentence], voice, speeds=[0.9, 1.0], one_voice=True), path_prefix, key)
+    return upload_audio(concat_with_pauses([spoken_word(word), sentence], voice, speeds=[0.9, 1.0]), path_prefix, key)
 
 
 def generate_word_list_audio(words: list[str], path_prefix: str, key: str, voice: str = DEFAULT_SETTINGS["voice"]) -> str:
     """One clip narrating each example word in sequence, pausing between."""
-    return upload_audio(concat_with_pauses(words, voice), path_prefix, key)
+    return upload_audio(concat_with_pauses(words, voice, voice_key=f"{path_prefix}/{key}"), path_prefix, key)
 
 
 MAX_ATTEMPTS = 5
