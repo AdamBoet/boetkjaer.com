@@ -52,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -665,7 +666,221 @@ _WORD_PINYIN_FIXES = {
 _NO_WORDS_PLACEHOLDER = "—"
 
 
-def pick_example_words(character: str, count: int = 3, pronunciation: str = "") -> list[list[tuple[str, str]]]:
+# --- Readings from learned words ------------------------------------------
+#
+# A hanzi card's readings are the ones Adam has actually met: a reading is on
+# the card when a word he has studied (hsk3_words known AND reps>0, or any
+# studied words_phrases row) uses it. New cards are created with only those
+# readings (or the single most common one, if none); every night,
+# sync_learned_readings adds a reading to an existing card as soon as a newly
+# studied word uses it (e.g. 薄 gains bó once 薄弱 has been reviewed).
+# Readings are never removed automatically. A reading removed by hand goes
+# into hanzi_cards.removed_readings and is never re-added. The same index
+# feeds pick_example_words, so a card's example words prefer words he knows.
+
+def _tone_marked_to_numbered(syllable: str) -> str:
+    """'báo' -> 'bao2', 'nǚ' -> 'nv3', 'a' -> 'a5' (the card's own format)."""
+    tone = 5
+    base = []
+    for ch in unicodedata.normalize("NFD", syllable.lower()):
+        if ch in _TONE_COMBINING:
+            tone = _TONE_COMBINING[ch]
+        elif ch == "̈":  # diaeresis: ü
+            if base and base[-1] == "u":
+                base[-1] = "v"
+        elif "a" <= ch <= "z":
+            base.append(ch)
+    return "".join(base) + str(tone)
+
+
+_TONE_COMBINING = {"̄": 1, "́": 2, "̌": 3, "̀": 4}
+
+
+def _norm_pinyin(text: str) -> str:
+    """Lowercase, no spaces/apostrophes, NFC. hsk3_words marks tone sandhi
+    with stacked marks (一定 "yī̄dìng", 洗手间 "xị̌shǒujiān"): drop the
+    dot-below and keep only the first tone mark on a letter."""
+    out = []
+    for ch in unicodedata.normalize("NFD", text.lower()):
+        if ch == "\u0323":
+            continue
+        if ch in _TONE_COMBINING and out and out[-1] in _TONE_COMBINING:
+            continue
+        out.append(ch)
+    return re.sub(r"[\s'’·\-]", "", unicodedata.normalize("NFC", "".join(out)))
+
+
+def _reading_key(reading: str) -> str:
+    """Cards spell ü as both "u" (女 nu3) and "v" (绿 lv4); compare without it."""
+    return reading.replace("v", "u")
+
+
+def _strip_tone_marks(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+
+
+def _short_meaning(meaning: str) -> str:
+    meaning = re.sub(r"\s*\([^)]*\)", "", meaning or "").strip()
+    return re.split(r"[;,，；]", meaning)[0].strip()
+
+
+def build_learned_reading_index() -> dict[str, dict[str, list[tuple[str, str]]]]:
+    """{character: {numbered reading: [(word, meaning), ...]}} over every word
+    Adam has studied. hsk3_words pinyin has no spaces ("bóruò") and
+    words_phrases has ("bó ruò"), so each word's pinyin is split into
+    syllables using pypinyin's own per-character syllables as a length guide;
+    a word whose pinyin doesn't line up with pypinyin's (toneless) is skipped
+    rather than guessed. Skipped on purpose:
+      - 一 and 不 inside words: HSK writes their tone-changed form (一定
+        yídìng), which isn't a separate reading.
+      - an unstressed syllable inside a word (学生 xuésheng): not a reading.
+      - a one-character entry listing one syllable in several tones (啊 "ā,
+        á, ǎ, à, a", 啦 "la, lā, lá"): an interjection whose tone follows the
+        emotion, not separate readings."""
+    rows = [
+        (w["word"], w.get("pinyin") or "", w.get("meaning") or "")
+        for w in sb_select_all("hsk3_words", "select=word,pinyin,meaning&known=eq.true&reps=gt.0")
+    ]
+    rows += [
+        (w["word"], w.get("pinyin") or "", w.get("meaning") or "")
+        for w in sb_select_all("words_phrases", "select=word,pinyin,meaning&reps=gt.0")
+    ]
+    index: dict[str, dict[str, list[tuple[str, str]]]] = {}
+
+    def add(char: str, reading: str, word: str, meaning: str):
+        words = index.setdefault(char, {}).setdefault(reading, [])
+        if all(w != word for w, _ in words):
+            words.append((word, _short_meaning(meaning)))
+
+    for word, word_pinyin, meaning in rows:
+        if not word or not word_pinyin:
+            continue
+        if len(word) == 1:
+            variants = [_norm_pinyin(v) for v in word_pinyin.split(",") if v.strip()]
+            if len(variants) > 1 and len({_strip_tone_marks(v) for v in variants}) == 1:
+                continue  # interjection like 啊
+            for v in variants:
+                add(word, _tone_marked_to_numbered(v), word, meaning)
+            continue
+        target = _norm_pinyin(word_pinyin)
+        guide = [_norm_pinyin(p[0]) for p in pinyin(word, style=Style.TONE, errors=lambda x: list(x))]
+        if len(guide) != len(word) or _strip_tone_marks("".join(guide)) != _strip_tone_marks(target):
+            continue
+        syllables, pos = [], 0
+        for g in guide:
+            syllables.append(target[pos:pos + len(g)])
+            pos += len(g)
+        if any(_strip_tone_marks(x) != _strip_tone_marks(g) for x, g in zip(syllables, guide)):
+            continue
+        for char, syllable in zip(word, syllables):
+            if char in "一不" or not _CJK_RE.fullmatch(char) or syllable == _strip_tone_marks(syllable):
+                continue
+            add(char, _tone_marked_to_numbered(syllable), word, meaning)
+    return index
+
+
+_learned_index_cache: dict | None = None
+
+
+def learned_index() -> dict[str, dict[str, list[tuple[str, str]]]]:
+    """build_learned_reading_index, built once per run (studied words don't
+    change during the nightly run)."""
+    global _learned_index_cache
+    if _learned_index_cache is None:
+        _learned_index_cache = build_learned_reading_index()
+    return _learned_index_cache
+
+
+def most_common_reading(character: str) -> str:
+    return _tone_marked_to_numbered(pinyin(character, style=Style.TONE)[0][0])
+
+
+def filter_to_learned_readings(character: str, pronunciation: str, front: str,
+                               learned: dict[str, list[tuple[str, str]]]) -> tuple[str, str]:
+    """For a brand-new card: keep the readings a studied word uses, plus
+    neutral-tone readings (grammar particles like 地 de). If that leaves
+    nothing, keep only the character's most common reading."""
+    pron_groups = [g.strip() for g in pronunciation.split(" / ") if g.strip()]
+    front_groups = [g.strip() for g in front.split(" / ")]
+    if len(front_groups) != len(pron_groups):
+        return pronunciation, front  # can't tell which gloss is which; leave it whole
+    numbered = parse_readings(pronunciation)
+    learned_keys = {_reading_key(r) for r in learned}
+    keep = [i for i, r in enumerate(numbered) if _reading_key(r) in learned_keys or r.endswith("5")]
+    if not keep:
+        common = _reading_key(most_common_reading(character))
+        keys = [_reading_key(r) for r in numbered]
+        keep = [keys.index(common)] if common in keys else [0]
+    return " / ".join(pron_groups[i] for i in keep), " / ".join(front_groups[i] for i in keep)
+
+
+def _gloss_for_reading(definitions: list[dict], reading: str, learned_words: list[tuple[str, str]]) -> str:
+    senses = [
+        s.strip()
+        for d in definitions
+        if d["pinyin"].replace("u:", "v").replace("U:", "V").lower() == reading
+        for s in d["definition"].split("/")
+    ]
+    gloss = next((s for s in senses if not s.lower().startswith("surname") and not _is_rare_sense(s)), None)
+    if gloss:
+        return gloss
+    if learned_words:
+        # front is the English side of the card: never put the word itself in it
+        meaning = learned_words[0][1]
+        if meaning:
+            return f"used in the word for {meaning}"
+    return senses[0] if senses else "no definition available"
+
+
+def sync_learned_readings(learned: dict[str, dict[str, list[tuple[str, str]]]]) -> int:
+    """Nightly: add to existing cards every reading a studied word uses that
+    the card doesn't list yet (and that wasn't removed by hand). Clears
+    pronunciation_checked_at so the authoring review checks the new gloss
+    and reading order. daily_words_generated_at is cleared too, so
+    refresh_hanzi regroups the card's example words in this same run and it
+    never shows words under the wrong reading."""
+    cards = sb_select_all("hanzi_cards", "select=note_id,character,pronunciation,front,removed_readings")
+    changed = 0
+    for card in cards:
+        char = card["character"]
+        if char not in learned:
+            continue
+        pronunciation = card.get("pronunciation") or ""
+        current = {_reading_key(r) for r in parse_readings(pronunciation)}
+        removed = {_reading_key(r) for r in card.get("removed_readings") or []}
+        toned_bases = {r[:-1] for r in current if not r.endswith("5")}
+        missing = [
+            r for r in learned[char]
+            if _reading_key(r) not in current and _reading_key(r) not in removed
+            # an unstressed listing (个 "ge") of a syllable the card already
+            # has with a tone (gè) is the same reading, not a new one
+            and not (r.endswith("5") and _reading_key(r)[:-1] in toned_bases)
+        ]
+        if not missing:
+            continue
+        lookup = subprocess.run(
+            [NODE_BIN, "tools/hanzi_lookup.js", char],
+            cwd=ANKI_HANZI_ROOT, capture_output=True, text=True, check=True,
+        )
+        definitions = json.loads(lookup.stdout).get(char, {}).get("definitions", [])
+        pron_parts = [g for g in pronunciation.split(" / ") if g.strip()]
+        front_parts = [g for g in (card.get("front") or "").split(" / ") if g.strip()]
+        for r in missing:
+            pron_parts.append(f"{to_tone(r)}, {r}")
+            front_parts.append(f"{r.rstrip('0123456789')} ({_gloss_for_reading(definitions, r, learned[char][r])})")
+        sb_update_by("hanzi_cards", "note_id", card["note_id"], {
+            "pronunciation": " / ".join(pron_parts),
+            "front": " / ".join(front_parts),
+            "pronunciation_checked_at": None,
+            "daily_words_generated_at": None,
+        })
+        words = ", ".join(f"{r} ({learned[char][r][0][0]})" for r in missing)
+        print(f"  {char}: added {words}")
+        changed += 1
+    return changed
+
+
+def pick_example_words(character: str, count: int = 3, pronunciation: str = "", known: dict | None = None) -> list[list[tuple[str, str]]]:
     """No generative AI here — real, frequency-tiered example words (with
     their dictionary definitions) from the same `hanzi` npm data
     tools/hanzi_lookup.js already uses during card authoring, just randomly
@@ -681,7 +896,28 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "") 
     is frequency-within-this-character, not frequency overall, so even the
     "high" tier is often mostly proper nouns for a rarer character. Filter
     those out, then exhaust the higher tiers before falling back to lower
-    ones, rather than sampling uniformly across all three."""
+    ones, rather than sampling uniformly across all three.
+
+    Words Adam has studied (`known`, from build_learned_reading_index:
+    {reading: [(word, meaning)]}) come first, in a fresh random order each
+    refresh; dictionary words only fill whatever slots are left."""
+    if known is None:
+        known = learned_index().get(character, {})
+    known_pool: dict[str, list[tuple[str, str]]] = {}
+    for r, ws in known.items():
+        pool = [(w, m) for w, m in ws if w != character and m]
+        random.shuffle(pool)
+        known_pool[_reading_key(r)] = pool
+
+    def take_known(reading: str | None, seen: set[str]) -> list[tuple[str, str]]:
+        pools = [known_pool.get(_reading_key(reading), [])] if reading else list(known_pool.values())
+        for pool in pools:
+            while pool:
+                pair = pool.pop()
+                if pair[0] not in seen:
+                    return [pair]
+        return []
+
     result = subprocess.run(
         [NODE_BIN, "tools/hanzi_lookup.js", character],
         cwd=ANKI_HANZI_ROOT,
@@ -828,6 +1064,12 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "") 
 
         selected: list[tuple[str, str]] = []
         seen: set[str] = set()
+        while len(selected) < count:
+            pick = take_known(reading, seen)
+            if not pick:
+                break
+            selected.extend(pick)
+            seen.add(pick[0][0])
 
         # Guarantee one non-proper-noun word first, if any exist at all —
         # otherwise a character whose entire vocabulary is proper nouns
@@ -835,6 +1077,8 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "") 
         # nothing to show, and one unlucky enough to have both common and
         # proper candidates could still end up all-proper by chance.
         for tier in ("high", "medium", "low"):
+            if selected:
+                break  # a known word already fills the "one plain word" slot
             candidates = [(w, m) for w, m, p in tier_words(tier, allow_proper=False) if w not in seen and matches(w, p)]
             if candidates:
                 pick = random.choice(candidates)
@@ -886,7 +1130,7 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "") 
         # else at all. Remaining slots then draw from the full mixed pool,
         # rotating through readings with unused candidates.
         for r in readings:
-            picks = pick_for_reading(r, 1, seen_words, allow_proper=False) or pick_for_reading(
+            picks = take_known(r, seen_words) or pick_for_reading(r, 1, seen_words, allow_proper=False) or pick_for_reading(
                 r, 1, seen_words, allow_proper=True
             )
             groups[r].extend(picks)
@@ -895,7 +1139,7 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "") 
         active = list(readings)
         while active and sum(len(v) for v in groups.values()) < count:
             r = active.pop(0)
-            picks = pick_for_reading(r, 1, seen_words, allow_proper=True)
+            picks = take_known(r, seen_words) or pick_for_reading(r, 1, seen_words, allow_proper=True)
             if picks:
                 groups[r].extend(picks)
                 seen_words.update(w for w, _ in picks)
@@ -952,7 +1196,10 @@ def refresh_hanzi(limit=None, settings=None):
 
     due = [
         c for c in cards
-        if (is_due_today(c) and needs_refresh(c, "daily_words_generated_at")) or pronunciation_rechecked_since_words(c)
+        if (is_due_today(c) and needs_refresh(c, "daily_words_generated_at"))
+        or pronunciation_rechecked_since_words(c)
+        # cleared by sync_learned_readings after adding a reading
+        or not c.get("daily_words_generated_at")
     ]
     if limit is not None:
         due = due[:limit]
@@ -1176,6 +1423,9 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
                 pron_parts = [f"{to_tone(py)}, {py}" for py in data.get("pinyin", [])]
                 pronunciation = " / ".join(pron_parts)
                 front = " / ".join(f"{py.rstrip('0123456789')} (no definition available)" for py in data.get("pinyin", []))
+            # Only readings Adam has met in a studied word (see
+            # build_learned_reading_index), else the most common one.
+            pronunciation, front = filter_to_learned_readings(char, pronunciation, front, learned_index().get(char, {}))
             components = build_components(data["components"], char, front)
 
             note_id = next_negative_note_id()
@@ -1839,6 +2089,9 @@ def main():
     hsk3_ok, hsk3_failed, hsk3_due = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
     hsk3_added, hsk3_add_failed, hsk3_shortfall = run_step("hsk3 replenish", replenish_hsk3_new_cards, (0, 0, 0))
     wp_ok, wp_failed, wp_due = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
+    # Before the hanzi refresh, so a card that just gained a reading gets its
+    # example words regrouped in the same run.
+    run_step("hanzi readings", lambda _limit, _settings: sync_learned_readings(learned_index()), 0)
     hanzi_ok, hanzi_failed, hanzi_due = run_step("hanzi refresh", refresh_hanzi, (0, 0, 0))
     hanzi_added, hanzi_add_failed, hanzi_shortfall = run_step("hanzi replenish", replenish_hanzi_new_cards, (0, 0, 0))
     # Every refresh uploads new audio under a fresh timestamped path and
