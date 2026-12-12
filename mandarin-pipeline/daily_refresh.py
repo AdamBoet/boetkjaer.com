@@ -2,8 +2,8 @@
 Nightly refresh for cards due today, across hsk3_words, words_phrases
 (source in random_words/idioms), and hanzi_cards. Audio is ElevenLabs v4.
 
-Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 02:00 UTC,
-plus mandarin-words-resync.yml for --words-only). Nothing runs on the Mac.
+Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 02:00 UTC),
+after both Claude routines (01:00 and 01:30 UTC). Nothing runs on the Mac.
 
 Three tiers do the actual content work, split by what each is capable of —
 keep this list in sync with reality, since it's the one place documenting
@@ -1748,26 +1748,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--notify", action="store_true", help="send a push notification with the results")
-    parser.add_argument(
-        "--words-only", action="store_true",
-        help="only regenerate hanzi daily_words (run after the authoring review routine)",
-    )
     args = parser.parse_args()
 
-    # The main run creates new hanzi cards before the "Hanzi card authoring
-    # review" routine (02:30 UTC) reorders/prunes their readings, so a new
-    # card's daily_words were grouped for the draft reading order and stayed
-    # misaligned until the next night (圈: words grouped juān/juàn/quān, shown
-    # under quān/juàn/juān). A second GitHub
-    # workflow (mandarin-words-resync.yml, 03:45 UTC) runs this mode after it;
-    # refresh_hanzi's pronunciation_rechecked_since_words picks up exactly
-    # the cards it changed. No heartbeat row or notification — that's the
-    # main run's job.
-    if args.words_only:
-        ok, failed, _ = refresh_hanzi(args.limit, load_settings())
-        sweep_orphaned_audio()
-        print(f"words-only: {ok} updated, {failed} failed.")
-        return
+    # The "Hanzi card authoring review" routine (01:30 UTC) runs before this
+    # (02:00 UTC), so refresh_hanzi's pronunciation_rechecked_since_words
+    # regroups the example words of any card it reordered in the same night.
 
     # Each step used to run unguarded in one big try/except BaseException —
     # a step-level crash (e.g. sb_request exhausting its retries) aborted
