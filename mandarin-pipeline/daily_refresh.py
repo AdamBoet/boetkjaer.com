@@ -580,6 +580,61 @@ def generate_audio_url(word: str, sentence: str, path_prefix: str, key: str, voi
     return upload_audio(concat_with_pauses([spoken_word(word), sentence], voice, speeds=[0.9, 1.0]), path_prefix, key)
 
 
+# ElevenLabs gets characters only (pinyin input mispronounces more), so a
+# heteronym in a word is a guess: it read 薄片 as bópiàn, not báopiàn. For
+# the spoken text only, the card's character is swapped for its most common
+# single-reading homophone (薄 báo -> 雹), which the model can't misread.
+_homophone_cache: dict[str, str | None] = {}
+_char_freq: dict[str, int] | None = None
+
+
+def _readings_of(ch: str) -> list[str]:
+    from pypinyin import Style, pinyin
+    return [r.replace("ü", "v") for r in pinyin(ch, style=Style.TONE3, heteronym=True, neutral_tone_with_five=True)[0]]
+
+
+def _is_common_char(ch: str) -> bool:
+    """GB2312 level 1: the 3,755 standard common characters."""
+    try:
+        b = ch.encode("gb2312")
+    except UnicodeEncodeError:
+        return False
+    return len(b) == 2 and 0xB0 <= b[0] <= 0xD7
+
+
+def _single_reading_homophone(reading: str) -> str | None:
+    """Most frequent character whose only reading is `reading` (e.g. "bao2")."""
+    global _char_freq
+    reading = reading.lower().replace("ü", "v").replace("u:", "v")
+    if reading in _homophone_cache:
+        return _homophone_cache[reading]
+    if _char_freq is None:
+        import jieba
+        _char_freq = {}
+        with open(os.path.join(os.path.dirname(jieba.__file__), "dict.txt"), encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and len(parts[0]) == 1 and "\u4e00" <= parts[0] <= "\u9fff":
+                    _char_freq[parts[0]] = int(parts[1])
+    best = None
+    for ch, freq in sorted(_char_freq.items(), key=lambda kv: -kv[1]):
+        if _is_common_char(ch) and _readings_of(ch) == [reading]:
+            best = ch
+            break
+    _homophone_cache[reading] = best
+    return best
+
+
+def speakable_word(word: str, char: str, reading: str) -> str:
+    """`word` as text for the TTS, with `char` pinned to `reading`."""
+    if char not in word or not re.match(r"^[a-zv]+[1-4]$", reading or ""):
+        return word
+    if len(set(_readings_of(char))) < 2:
+        return word
+    sub = _single_reading_homophone(reading)
+    return word.replace(char, sub) if sub else word
+
+
 def generate_word_list_audio(words: list[str], path_prefix: str, key: str, voice: str = DEFAULT_SETTINGS["voice"]) -> str:
     """One clip narrating each example word in sequence, pausing between."""
     return upload_audio(concat_with_pauses(words, voice, voice_key=f"{path_prefix}/{key}"), path_prefix, key)
@@ -746,6 +801,17 @@ def parse_readings(pronunciation: str) -> list[str]:
     data's full pinyin list. Returns the tone-number form of each reading
     (e.g. ["dou1", "du1"]), in the field's own order."""
     return [g.split(",")[-1].strip().lower() for g in pronunciation.split(" / ") if g.strip()]
+
+
+def spoken_example_words(char: str, pronunciation: str, groups) -> list[str]:
+    """The example words as the TTS should get them: group i holds words for
+    the card's i-th reading, so each word's reading of `char` is known."""
+    readings = parse_readings(pronunciation)
+    # Only a card with 2+ readings: there the word's reading is the point,
+    # and a single-reading card's words already sound natural.
+    multi = len(readings) > 1 and len(groups) == len(readings)
+    return [speakable_word(w, char, readings[i]) if multi else w
+            for i, group in enumerate(groups) for w, _ in group]
 
 
 # CC-CEDICT tags register/rarity directly in the definition text, the same
@@ -1338,13 +1404,14 @@ def refresh_hanzi(limit=None, settings=None):
                 # word with the character is better than none.
                 groups = pick_example_words(char, word_count, "")
             all_words = [w for group in groups for w, _ in group]
+            spoken = spoken_example_words(char, pronunciation, groups)
             # Nothing at all (啊, 耶: interjections with no compounds): store
             # the placeholder so the card isn't retried and failed nightly.
             daily_words = format_daily_words(groups) if all_words else _NO_WORDS_PLACEHOLDER
             sb_update_by("hanzi_cards", "note_id", note_id, {
                 "daily_words": daily_words,
                 "daily_words_audio_url": (
-                    generate_word_list_audio(all_words, "hanzi-words", str(note_id), voice) if all_words else None
+                    generate_word_list_audio(spoken, "hanzi-words", str(note_id), voice) if all_words else None
                 ),
                 "daily_words_generated_at": datetime.now(timezone.utc).isoformat(),
             })
@@ -1567,7 +1634,8 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
             if any(groups):
                 all_words = [w for g in groups for w, _ in g]
                 row["daily_words"] = format_daily_words(groups)
-                row["daily_words_audio_url"] = generate_word_list_audio(all_words, "hanzi-words", str(note_id), voice)
+                row["daily_words_audio_url"] = generate_word_list_audio(
+                    spoken_example_words(char, pronunciation, groups), "hanzi-words", str(note_id), voice)
                 row["daily_words_generated_at"] = datetime.now(timezone.utc).isoformat()
 
             sb_request("POST", "/rest/v1/hanzi_cards", body=row)
