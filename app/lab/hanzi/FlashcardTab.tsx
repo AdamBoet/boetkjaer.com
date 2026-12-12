@@ -451,10 +451,10 @@ function pinyinFrontHeadline(sub: string, back: string): string {
   return `${sub} ${back.slice(parenIdx)}`;
 }
 
-// New cards go into the deck's fixed order the same way due cards do: by
-// their permanent fixedPosition slot (see below). A new card therefore lands
-// at the same spot on its first load and every reload, and keeps that slot
-// once it has been studied and comes back as a due card. Each new card is
+// New cards go into the day's fixed order the same way due cards do: by
+// their fixedPosition slot for today (see below). A new card therefore lands
+// at the same spot on its first load and every reload that day; like every
+// other card, it gets a fresh slot the next day. Each new card is
 // put in front of the first card in `list` whose slot comes after its own.
 // The one exception: the last few cards of the session never hold a new
 // card, which is moved to just before them instead. Otherwise a new card
@@ -491,17 +491,19 @@ function applySavedOrder(queue: DueCard[], savedIds: string[]): DueCard[] {
   ];
 }
 
-// Each card's permanent place in the review order: a hash of its stable id,
-// so it's random with respect to frequency rank / HSK level / the word
-// itself, yet never changes from day to day (and needs no stored column —
-// a newly created card gets its slot automatically). Fetch order used to
-// leak through instead: rarest hanzi and highest HSK levels always came
-// last, when tired, so they lapsed, came due again the next day, and
-// landed at the end again.
+// Each card's place in today's review order: a hash of its stable id plus
+// today's date. Random with respect to frequency rank / HSK level / the word
+// itself, fixed for the whole day (every reload gives the same order), and
+// reshuffled the next day so the deck never comes up in the same order
+// twice. Needs no stored column: a newly created card gets its slot
+// automatically. Fetch order used to leak through instead: rarest hanzi and
+// highest HSK levels always came last, when tired, so they lapsed, came due
+// again the next day, and landed at the end again.
 function fixedPosition(id: string): number {
+  const key = `${new Date().toDateString()}|${id}`;
   let h = 0x811c9dc5; // FNV-1a
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
   // murmur3 finalizer: FNV alone barely mixes ids that differ only in the
