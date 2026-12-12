@@ -27,7 +27,7 @@ jobs:
       ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
       VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
       VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-      VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+      VAPID_SUBJECT: https://boetkjaer.com  # contact URL for push services, not a secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
