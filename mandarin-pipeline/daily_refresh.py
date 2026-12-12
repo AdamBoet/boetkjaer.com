@@ -1213,13 +1213,20 @@ def refresh_hanzi(limit=None, settings=None):
 
         def do_it(char=char, note_id=note_id, pronunciation=pronunciation, result=result):
             groups = pick_example_words(char, word_count, pronunciation)
-            if not any(groups):
-                raise RuntimeError("no example words available")
-            daily_words = format_daily_words(groups)
+            if not any(groups) and len(parse_readings(pronunciation)) == 1:
+                # The one reading has no words filed under it (谁: the
+                # dictionary files its words under shuí, not shéi) — any
+                # word with the character is better than none.
+                groups = pick_example_words(char, word_count, "")
             all_words = [w for group in groups for w, _ in group]
+            # Nothing at all (啊, 耶: interjections with no compounds): store
+            # the placeholder so the card isn't retried and failed nightly.
+            daily_words = format_daily_words(groups) if all_words else _NO_WORDS_PLACEHOLDER
             sb_update_by("hanzi_cards", "note_id", note_id, {
                 "daily_words": daily_words,
-                "daily_words_audio_url": generate_word_list_audio(all_words, "hanzi-words", str(note_id), voice),
+                "daily_words_audio_url": (
+                    generate_word_list_audio(all_words, "hanzi-words", str(note_id), voice) if all_words else None
+                ),
                 "daily_words_generated_at": datetime.now(timezone.utc).isoformat(),
             })
             result["daily_words"] = daily_words
