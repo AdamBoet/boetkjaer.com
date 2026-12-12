@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import re
 import subprocess
 import sys
@@ -60,15 +61,13 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(__file__))
 from supabase_helpers import sb_select, sb_insert, sb_request, upload_media, sweep_orphaned_audio, ENV, _CJK_RE, _SSL_CTX, next_negative_note_id  # noqa: E402
 
-from llama_cpp import Llama
-from kokoro import KPipeline
 from pypinyin import pinyin, Style
 from pypinyin.contrib.tone_convert import to_tone
 import jieba
 import soundfile as sf
-import Vision
-import Quartz
-from Foundation import NSURL
+# llama_cpp, kokoro and Apple's Vision/Quartz are imported where they're used:
+# the cloud run (GitHub Actions, Linux) never needs them, and on the Mac
+# they only load for screenshots / brand-new HSK cards / the Kokoro fallback.
 
 DEFAULT_FACTOR = 2500
 MANDARIN_MEDIA_BUCKET = "mandarin-media"
@@ -79,7 +78,7 @@ ANKI_HANZI_ROOT = os.path.dirname(__file__)
 # launchd jobs run with a minimal PATH (no /usr/local/bin), so a bare "node"
 # fails with FileNotFoundError there even though it resolves fine in a shell —
 # confirmed the cause of repeated screenshot-processing failures overnight.
-NODE_BIN = "/usr/local/bin/node"
+NODE_BIN = "/usr/local/bin/node" if os.path.exists("/usr/local/bin/node") else (shutil.which("node") or "node")
 
 # Per-deck generation settings, editable from the deck menu's settings gear
 # on the site (app/lab/hanzi/FlashcardTab.tsx's DeckSettingsPopover), stored
@@ -116,6 +115,7 @@ _kokoro = None
 def llm():
     global _llm
     if _llm is None:
+        from llama_cpp import Llama
         # generate_translation's multi-turn self-correction (see its own
         # comment) can grow a conversation across several retries — 512 was
         # too tight for that: once exceeded, llama.cpp's context-shift
@@ -130,6 +130,7 @@ def llm():
 def kokoro_pipeline():
     global _kokoro
     if _kokoro is None:
+        from kokoro import KPipeline
         _kokoro = KPipeline(lang_code="z")
     return _kokoro
 
@@ -485,11 +486,18 @@ def synthesize_eleven(text: str, voice_id: str):
     return pcm.astype(np.float32) / 32767
 
 
+# Set by --cloud: no Kokoro there, so a failed clip fails its card (which
+# keeps its old audio and is retried next night) instead of falling back.
+CLOUD = False
+
+
 def synthesize(text: str, voice: str = DEFAULT_SETTINGS["voice"], speed: float = 1.0, eleven_voice: str | None = None):
     """`voice`/`speed` are Kokoro's and only matter on the fallback path."""
     try:
         return synthesize_eleven(text, eleven_voice or eleven_voice_for(text))
     except Exception as e:
+        if CLOUD:
+            raise
         if not _eleven_state.get("warned"):
             print(f"  (ElevenLabs failed, using Kokoro: {type(e).__name__}: {e})")
             _eleven_state["warned"] = True
@@ -1677,6 +1685,10 @@ def ocr_image(image_path: str) -> str:
     order (a dictionary popup's OCR dump mixes the word/pinyin/definition
     with UI chrome in whatever order Vision detects text blocks) — the LLM
     extraction step handles that."""
+    import Quartz
+    import Vision
+    from Foundation import NSURL
+
     url = NSURL.fileURLWithPath_(image_path)
     source = Quartz.CGImageSourceCreateWithURL(url, None)
     cg_image = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None)
@@ -2132,7 +2144,26 @@ def main():
         "--words-only", action="store_true",
         help="only regenerate hanzi daily_words (run after the authoring review routine)",
     )
+    parser.add_argument(
+        "--cloud", action="store_true",
+        help="GitHub Actions run: no Kokoro fallback, and skip the steps that need the Mac "
+             "(screenshot OCR and brand-new HSK cards, which use Apple Vision / the local model)",
+    )
+    parser.add_argument(
+        "--local-only", action="store_true",
+        help="Mac job: only the steps the cloud run skips (screenshots, new HSK cards); "
+             "no heartbeat or notification, that's the cloud run's job",
+    )
     args = parser.parse_args()
+    global CLOUD
+    CLOUD = args.cloud
+
+    if args.local_only:
+        settings = load_settings()
+        s_ok, s_failed, s_count = process_screenshot_queue(args.limit, settings)
+        h_added, h_failed, _ = replenish_hsk3_new_cards(args.limit, settings)
+        print(f"local-only: screenshots {s_ok} ok / {s_failed} failed, hsk3 new cards +{h_added} ({h_failed} failed).")
+        return
 
     # The main run creates new hanzi cards before the "Hanzi card authoring
     # review" routine (03:30 UTC) reorders/prunes their readings, so a new
@@ -2204,9 +2235,12 @@ def main():
                 print(f"  Failure notification itself failed: {e}")
         raise
 
-    screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", process_screenshot_queue, (0, 0, 0))
+    # Screenshots (Apple Vision OCR) and brand-new HSK cards (local model)
+    # need the Mac: in the cloud run they're left to its --local-only job.
+    skip_on_cloud = lambda fn: (lambda _limit, _settings: (0, 0, 0)) if args.cloud else fn
+    screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", skip_on_cloud(process_screenshot_queue), (0, 0, 0))
     hsk3_ok, hsk3_failed, hsk3_due = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
-    hsk3_added, hsk3_add_failed, hsk3_shortfall = run_step("hsk3 replenish", replenish_hsk3_new_cards, (0, 0, 0))
+    hsk3_added, hsk3_add_failed, hsk3_shortfall = run_step("hsk3 replenish", skip_on_cloud(replenish_hsk3_new_cards), (0, 0, 0))
     wp_ok, wp_failed, wp_due = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
     # Before the hanzi refresh, so a card that just gained a reading gets its
     # example words regrouped in the same run.

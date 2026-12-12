@@ -1,0 +1,8 @@
+# What the --cloud run (GitHub Actions) needs — no torch/kokoro/llama/pyobjc.
+# The Mac's full set stays in requirements.txt.
+certifi==2026.7.22
+jieba==0.42.1
+numpy==1.26.4
+pypinyin==0.55.0
+pywebpush==2.4.0
+soundfile==0.14.0

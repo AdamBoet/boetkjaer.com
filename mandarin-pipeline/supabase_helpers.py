@@ -46,7 +46,9 @@ def load_env(path: str) -> dict:
     return env
 
 
-ENV = load_env(ENV_PATH)
+# The .env file on the Mac; in GitHub Actions the same names come in as
+# environment variables (repository secrets), with the file absent.
+ENV = {**os.environ, **load_env(ENV_PATH)}
 SUPABASE_URL = ENV.get("NEXT_PUBLIC_SUPABASE_URL")
 SERVICE_KEY = ENV.get("SUPABASE_SERVICE_ROLE_KEY")
 
