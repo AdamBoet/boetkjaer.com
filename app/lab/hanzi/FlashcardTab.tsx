@@ -451,56 +451,43 @@ function pinyinFrontHeadline(sub: string, back: string): string {
   return `${sub} ${back.slice(parenIdx)}`;
 }
 
-// Anki doesn't shuffle new and due cards into one random pool — it gathers
-// each separately (in a stable order) and interleaves new cards into the
-// due list at a fixed, ratio-based spacing, so they show up at regular
-// intervals instead of clustering or vanishing to the very end. Mirrors
-// that instead of randomizing: same deck state always produces the same
-// session order, and a `step`-cards-apart new card is never a surprise.
-function interleave<T>(due: T[], newOnes: T[]): T[] {
-  if (newOnes.length === 0) return due;
-  if (due.length === 0) return newOnes;
-  // Reserve a few due cards at the end that never get a new card inserted
-  // after them. Spacing purely by due.length/newOnes.length put the *last*
-  // new card's insertion point right at due.length by construction, so it
-  // was almost always literally the final card of the session — graded
-  // once, then nothing left to reinforce it before the session ended.
-  const tailBuffer = Math.min(3, Math.floor(due.length / 2));
-  const bodyLength = due.length - tailBuffer;
-  const step = bodyLength / newOnes.length;
-  const out: T[] = [];
-  let newIdx = 0;
-  // Starting the first insertion point at half a step (rather than a full
-  // step) brings the first new card in quickly, while every later one still
-  // lands a full `step` after the previous — same even spacing throughout,
-  // just shifted earlier so the wait isn't front-loaded onto card one.
-  let nextInsertAt = step / 2;
-  for (let i = 0; i < bodyLength; i++) {
-    out.push(due[i]);
-    if (newIdx < newOnes.length && i + 1 >= nextInsertAt) {
-      out.push(newOnes[newIdx++]);
-      nextInsertAt += step;
-    }
+// New cards go into the deck's fixed order the same way due cards do: by
+// their permanent fixedPosition slot (see below). A new card therefore lands
+// at the same spot on its first load and every reload, and keeps that slot
+// once it has been studied and comes back as a due card. Each new card is
+// put in front of the first card in `list` whose slot comes after its own.
+// The one exception: the last few cards of the session never hold a new
+// card, which is moved to just before them instead. Otherwise a new card
+// could be literally the final card, graded once with nothing after it to
+// reinforce it. Fully deterministic, so the result is still the same on
+// every load.
+function insertByPosition(list: DueCard[], newOnes: DueCard[]): DueCard[] {
+  if (newOnes.length === 0) return list;
+  const out = [...list];
+  for (const card of [...newOnes].sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id))) {
+    const slot = fixedPosition(card.id);
+    const at = out.findIndex((c) => fixedPosition(c.id) > slot);
+    out.splice(at === -1 ? out.length : at, 0, card);
   }
-  while (newIdx < newOnes.length) out.push(newOnes[newIdx++]);
-  for (let i = bodyLength; i < due.length; i++) out.push(due[i]);
-  return out;
+  // The last `tail` review cards go to the very end, so any new card that
+  // sat among them ends up just before them instead.
+  const reviews = out.filter((c) => !c.isNew);
+  const tail = new Set(reviews.slice(reviews.length - Math.min(3, Math.floor(reviews.length / 2))));
+  return [...out.filter((c) => !tail.has(c)), ...out.filter((c) => tail.has(c))];
 }
 
-// interleave() spaces new cards by how many due cards are left, so
-// rebuilding the queue after leaving mid-session would land the remaining
-// new cards at different spots. Instead, the first queue of the day is
-// saved (see /api/session-order) and every later rebuild that day keeps
-// those cards in the saved order — graded ones are simply gone. Anything
-// not in the saved order (a card that became due since) is merged in:
-// due cards up front, new cards interleaved as usual.
+// The first queue of the day is saved (see /api/session-order) and every
+// later rebuild that day keeps those cards in the saved order, so leaving
+// mid-session and coming back resumes exactly where it was: graded cards
+// are simply gone. Anything not in the saved order is merged in: a card that
+// became due since goes up front, an extra new card into its fixed slot.
 function applySavedOrder(queue: DueCard[], savedIds: string[]): DueCard[] {
   const rank = new Map(savedIds.map((id, i) => [id, i]));
   const saved = queue.filter((c) => rank.has(c.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   const unsaved = queue.filter((c) => !rank.has(c.id));
   return [
     ...unsaved.filter((c) => !c.isNew),
-    ...interleave(saved, unsaved.filter((c) => c.isNew)),
+    ...insertByPosition(saved, unsaved.filter((c) => c.isNew)),
   ];
 }
 
@@ -527,11 +514,12 @@ function fixedPosition(id: string): number {
   return h >>> 0;
 }
 
-// Due/overdue cards are sorted by fixedPosition (see above); new cards keep
-// their fetch order (rank/frequency for hanzi — introduction order is
-// intentional). Each list is capped at `maxReviews`/`newCardsLimit`, then
-// interleaved. Fully deterministic, so re-entering the same deck without
-// grading anything gives the same session back.
+// Which new cards come today still follows fetch order (rank/frequency for
+// hanzi, which is intentional); where they and the due cards sit in the
+// session is their fixedPosition slot (see insertByPosition). Each list is
+// capped at `maxReviews`/`newCardsLimit` first. Fully deterministic, so
+// re-entering the same deck without grading anything gives the same session
+// back.
 // Learning/relearning cards use a real epoch-seconds `due` timestamp
 // (matching Anki's own convention for these queues), not a day count.
 function isLearningCardDue(due: number | null | undefined) {
@@ -569,12 +557,13 @@ function buildQueue(
   }
   learning.sort((a, b) => (a.due ?? 0) - (b.due ?? 0));
   due.sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id));
+  const reviews = [...learning, ...due].slice(0, maxReviews);
+  const ready = reviews.slice(0, learning.length);
   return {
-    // Interleaved, not due-then-new — with a large due backlog, appending
-    // new cards after all of it meant they'd only ever come up once every
-    // due card in the session had already been cleared, which in practice
-    // was "never" for a big deck.
-    queue: interleave([...learning, ...due].slice(0, maxReviews), newOnes.slice(0, newCardsLimit)),
+    // Learning cards first (by when they're due), then due and new cards
+    // together in the deck's fixed order. Mixing new cards in, rather than
+    // appending them after a large due backlog, means they actually come up.
+    queue: [...ready, ...insertByPosition(reviews.slice(learning.length), newOnes.slice(0, newCardsLimit))],
     pending,
   };
 }
