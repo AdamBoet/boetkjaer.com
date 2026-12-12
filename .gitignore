@@ -9,3 +9,6 @@ next-env.d.ts
 graphify-out/
 .claude/settings.local.json
 mandarin-pipeline/backups/
+api keys/
+voice-test/
+mandarin-pipeline/tts-cache/

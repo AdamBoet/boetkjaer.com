@@ -385,7 +385,114 @@ def generate_word_pinyin(word: str) -> str:
     return " ".join(_syllables(word))
 
 
-def synthesize(text: str, voice: str = DEFAULT_SETTINGS["voice"], speed: float = 1.0):
+# --- Voice: ElevenLabs first, Kokoro as fallback ---------------------------
+#
+# Kokoro (local) mangles tones on single characters and short words, so all
+# audio is voiced by ElevenLabs v4 with two native Mandarin voices, mixed:
+# each clip's voice is picked from a hash of its text, so the same word is
+# always the same voice. Short texts (characters, words) are cached on disk
+# and reused, so a word costs credits once; sentences are new nightly and
+# aren't cached. Any ElevenLabs failure (network, bad key, credits running
+# out) falls back to Kokoro for that clip — a card is never left silent.
+# The key lives in "../api keys/.env.local" (ELEVENLABS_API_KEY), outside git.
+
+ELEVEN_MODEL = "eleven_v4"
+ELEVEN_VOICES = ["4VZIsMPtgggwNg7OXbPY", "APSIkVZudNbPAwyPoeVO"]  # James Gao (m), Sage (f)
+ELEVEN_CACHE_DIR = os.path.join(os.path.dirname(__file__), "tts-cache")
+ELEVEN_CACHE_MAX_CHARS = 8  # characters and words; sentences change nightly
+ELEVEN_MIN_CREDITS = 2000   # leave this much of the month for other uses (subtitles)
+_eleven_state = {"disabled": None, "remaining": None, "used": 0}
+
+
+def _eleven_key() -> str | None:
+    if "ELEVENLABS_API_KEY" in os.environ:
+        return os.environ["ELEVENLABS_API_KEY"]
+    from supabase_helpers import load_env
+    return load_env(os.path.join(os.path.dirname(__file__), "..", "api keys", ".env.local")).get("ELEVENLABS_API_KEY")
+
+
+def eleven_voice_for(text: str) -> str:
+    return ELEVEN_VOICES[int(hashlib.md5(text.encode()).hexdigest(), 16) % len(ELEVEN_VOICES)]
+
+
+def _eleven_request(path: str, key: str, body: dict | None = None):
+    req = urllib.request.Request(
+        f"https://api.elevenlabs.io{path}",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"xi-api-key": key, "Content-Type": "application/json"},
+    )
+    return urllib.request.urlopen(req, context=_SSL_CTX, timeout=60)
+
+
+def _eleven_available(key: str | None, text: str) -> bool:
+    if _eleven_state["disabled"]:
+        return False
+    if not key:
+        _eleven_state["disabled"] = "no ELEVENLABS_API_KEY"
+        return False
+    if _eleven_state["remaining"] is None:
+        try:
+            with _eleven_request("/v1/user/subscription", key) as r:
+                sub = json.load(r)
+        except Exception as e:  # bad key, no network: Kokoro for the whole run
+            _eleven_state["disabled"] = f"{type(e).__name__}: {e}"
+            return False
+        _eleven_state["remaining"] = sub["character_limit"] - sub["character_count"]
+    if _eleven_state["remaining"] - _eleven_state["used"] - len(text) < ELEVEN_MIN_CREDITS:
+        _eleven_state["disabled"] = "monthly credits nearly used up"
+        return False
+    return True
+
+
+def synthesize_eleven(text: str, voice_id: str):
+    """24 kHz float32 samples (same format as Kokoro), or raises."""
+    import numpy as np
+
+    cache_path = None
+    if len(text) <= ELEVEN_CACHE_MAX_CHARS:
+        digest = hashlib.sha1(f"{ELEVEN_MODEL}|{voice_id}|{text}".encode()).hexdigest()
+        cache_path = os.path.join(ELEVEN_CACHE_DIR, f"{digest}.npy")
+        if os.path.exists(cache_path):
+            return np.load(cache_path).astype(np.float32) / 32767
+    key = _eleven_key()
+    if not _eleven_available(key, text):
+        raise RuntimeError(f"ElevenLabs unavailable: {_eleven_state['disabled']}")
+    last_error = None
+    for attempt in range(3):
+        try:
+            with _eleven_request(
+                f"/v1/text-to-speech/{voice_id}?output_format=pcm_24000", key,
+                {"text": text, "model_id": ELEVEN_MODEL, "language_code": "zh"},
+            ) as r:
+                pcm = np.frombuffer(r.read(), dtype="<i2")
+            break
+        except urllib.error.HTTPError as e:
+            last_error = e
+            if e.code in (401, 402, 403):  # bad key, plan or quota: stop trying this run
+                _eleven_state["disabled"] = f"HTTP {e.code}"
+                raise
+            if e.code not in (429, 500, 502, 503, 504):
+                raise
+            time.sleep(2 * (attempt + 1))
+    else:
+        raise last_error
+    if len(pcm) == 0:
+        raise RuntimeError(f"ElevenLabs returned no audio for {text!r}")
+    _eleven_state["used"] += len(text)
+    if cache_path:
+        os.makedirs(ELEVEN_CACHE_DIR, exist_ok=True)
+        np.save(cache_path, pcm)
+    return pcm.astype(np.float32) / 32767
+
+
+def synthesize(text: str, voice: str = DEFAULT_SETTINGS["voice"], speed: float = 1.0, eleven_voice: str | None = None):
+    """`voice`/`speed` are Kokoro's and only matter on the fallback path."""
+    try:
+        return synthesize_eleven(text, eleven_voice or eleven_voice_for(text))
+    except Exception as e:
+        if not _eleven_state.get("warned"):
+            print(f"  (ElevenLabs failed, using Kokoro: {type(e).__name__}: {e})")
+            _eleven_state["warned"] = True
     for _gs, _ps, audio in kokoro_pipeline()(text, voice=voice, speed=speed):
         return audio
     raise RuntimeError(f"Kokoro produced no audio for: {text!r}")
@@ -428,16 +535,21 @@ def trim_silence(audio, threshold: float = 0.01):
     return audio[nonsilent[0] : nonsilent[-1] + 1]
 
 
-def concat_with_pauses(texts: list[str], voice: str = DEFAULT_SETTINGS["voice"], speeds: list[float] | None = None):
+def concat_with_pauses(texts: list[str], voice: str = DEFAULT_SETTINGS["voice"], speeds: list[float] | None = None,
+                       one_voice: bool = False):
+    """`one_voice`: the whole clip in the first text's ElevenLabs voice (a
+    word and its sentence); otherwise each text keeps its own voice, so a
+    word list mixes voices and every word reuses its cached clip."""
     import numpy as np
 
     pause = np.zeros(int(24000 * 0.75), dtype=np.float32)
     parts = []
+    clip_voice = eleven_voice_for(texts[0]) if one_voice and texts else None
     for i, text in enumerate(texts):
         if i > 0:
             parts.append(pause)
         speed = speeds[i] if speeds else 1.0
-        parts.append(trim_silence(synthesize(text, voice, speed)))
+        parts.append(trim_silence(synthesize(text, voice, speed, eleven_voice=clip_voice)))
     return np.concatenate(parts)
 
 
@@ -458,7 +570,7 @@ def generate_audio_url(word: str, sentence: str, path_prefix: str, key: str, voi
     sentence, so the standalone word is slowed down slightly to compensate.
     0.9 is a measured floor — anything below it (tested 0.8, 0.85) makes
     Kokoro stutter the first syllable of a short word (e.g. "zh-zhaopin")."""
-    return upload_audio(concat_with_pauses([spoken_word(word), sentence], voice, speeds=[0.9, 1.0]), path_prefix, key)
+    return upload_audio(concat_with_pauses([spoken_word(word), sentence], voice, speeds=[0.9, 1.0], one_voice=True), path_prefix, key)
 
 
 def generate_word_list_audio(words: list[str], path_prefix: str, key: str, voice: str = DEFAULT_SETTINGS["voice"]) -> str:
@@ -2126,6 +2238,10 @@ def main():
         parts.append(f"{total_failed} failed")
     if steps_crashed:
         parts.append(f"crashed: {', '.join(steps_crashed)}")
+    if _eleven_state["disabled"]:
+        parts.append(f"voice fell back to Kokoro ({_eleven_state['disabled']})")
+    else:
+        parts.append(f"ElevenLabs {_eleven_state['used']} credits")
     elapsed_min = round((datetime.now(timezone.utc) - run_started).total_seconds() / 60)
     parts.append(f"took {elapsed_min}m" if elapsed_min >= 1 else "took <1m")
     footer = " · ".join(parts)
