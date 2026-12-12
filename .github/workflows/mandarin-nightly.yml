@@ -1,8 +1,8 @@
 # Nightly Mandarin card refresh (mandarin-pipeline/daily_refresh.py):
 # learned-readings sync, example words, ElevenLabs audio, new hanzi cards,
-# heartbeat row for /api/pipeline-watchdog, push notification. Screenshots
-# and brand-new HSK cards stay on the Mac (--local-only), which needs Apple
-# Vision and the local model.
+# screenshot cards and new HSK cards (text written earlier by the Claude
+# routine), heartbeat row for /api/pipeline-watchdog, push notification.
+# Nothing runs on the Mac.
 name: Mandarin nightly
 
 on:
