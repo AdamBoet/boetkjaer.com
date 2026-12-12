@@ -505,10 +505,33 @@ function applySavedOrder(queue: DueCard[], savedIds: string[]): DueCard[] {
   ];
 }
 
-// Due/overdue and new cards each keep their existing stable order (due:
-// whatever order they were fetched in, effectively rank/frequency for
-// hanzi; new: same) — capped at `maxReviews`/`newCardsLimit`, then
-// interleaved. No randomization, so re-entering the same deck without
+// Each card's permanent place in the review order: a hash of its stable id,
+// so it's random with respect to frequency rank / HSK level / the word
+// itself, yet never changes from day to day (and needs no stored column —
+// a newly created card gets its slot automatically). Fetch order used to
+// leak through instead: rarest hanzi and highest HSK levels always came
+// last, when tired, so they lapsed, came due again the next day, and
+// landed at the end again.
+function fixedPosition(id: string): number {
+  let h = 0x811c9dc5; // FNV-1a
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  // murmur3 finalizer: FNV alone barely mixes ids that differ only in the
+  // last digit (hanzi--501, hanzi--502…), which would keep them clustered.
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+// Due/overdue cards are sorted by fixedPosition (see above); new cards keep
+// their fetch order (rank/frequency for hanzi — introduction order is
+// intentional). Each list is capped at `maxReviews`/`newCardsLimit`, then
+// interleaved. Fully deterministic, so re-entering the same deck without
 // grading anything gives the same session back.
 // Learning/relearning cards use a real epoch-seconds `due` timestamp
 // (matching Anki's own convention for these queues), not a day count.
@@ -546,6 +569,7 @@ function buildQueue(
     }
   }
   learning.sort((a, b) => (a.due ?? 0) - (b.due ?? 0));
+  due.sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id));
   return {
     // Interleaved, not due-then-new — with a large due backlog, appending
     // new cards after all of it meant they'd only ever come up once every
