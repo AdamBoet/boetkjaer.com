@@ -477,6 +477,32 @@ def sb_select_all(table: str, query: str, page_size: int = 1000) -> list:
     return rows
 
 
+HSK_LEVELS = ["hsk1", "hsk2", "hsk3", "hsk4", "hsk5", "hsk6", "hsk7-9"]
+
+# Audio made before this moment (2026-12-12 09:54 UTC) is either the old
+# Kokoro voice or an early ElevenLabs clip that mixed two voices in one card.
+# Uploaded clips carry their creation time in the file name (-<epoch>.mp3).
+ELEVEN_ONE_VOICE_SINCE = 1797069243
+
+
+def audio_is_stale(url: str | None) -> bool:
+    m = re.search(r"-(\d{10})\.mp3$", url or "")
+    return not m or int(m.group(1)) < ELEVEN_ONE_VOICE_SINCE
+
+
+def upcoming_stale_new_hsk(cards: list, target: int) -> set:
+    """Words of the next new HSK cards the app will introduce (same order as
+    the lab: level, then word) that still have old audio. Re-voicing all
+    ~2,400 unstudied cards at once would cost half a month of ElevenLabs
+    credits, so only the next few days' worth is kept current."""
+    order = {lvl: i for i, lvl in enumerate(HSK_LEVELS)}
+    new = sorted(
+        (c for c in cards if c.get("known") and not c.get("reps")),
+        key=lambda c: (order.get(c.get("level"), len(order)), c["word"]),
+    )
+    return {c["word"] for c in new[: max(10, 3 * target)] if audio_is_stale(c.get("sentence_audio_url"))}
+
+
 def refresh_hsk3(limit=None, settings=None):
     """Sentence *text* now comes from a Claude scheduled task (see
     app/api/mandarin/sentences-due + write-sentence) instead of the local
@@ -488,9 +514,11 @@ def refresh_hsk3(limit=None, settings=None):
     voice = get_setting(settings, "hsk3", "voice")
     cards = sb_select_all(
         "hsk3_words",
-        "select=word,known,sentence,mod,interval,reps,type,sentence_generated_at,sentence_audio_generated_at",
+        "select=word,level,known,sentence,sentence_audio_url,mod,interval,reps,type,"
+        "sentence_generated_at,sentence_audio_generated_at",
     )
     due_today_count = sum(1 for c in cards if is_due_today(c))
+    upcoming = upcoming_stale_new_hsk(cards, get_new_cards_target(settings, "hsk3"))
     # Gated by is_due_today the same as the old text-generation step was —
     # without it, the first run after this migration tries to backfill
     # audio for every card that's ever lacked it (hundreds), not just
@@ -500,11 +528,15 @@ def refresh_hsk3(limit=None, settings=None):
         c for c in cards
         # New cards (known, never reviewed) get their first sentence from the
         # Claude routine, which picks them too — voice them right away.
-        if (is_due_today(c) or (c.get("known") and not c.get("reps")))
-        and c.get("sentence")
-        and (
-            not c.get("sentence_audio_generated_at")
-            or (c.get("sentence_generated_at") and c["sentence_audio_generated_at"] < c["sentence_generated_at"])
+        if c.get("sentence") and (
+            c["word"] in upcoming
+            or (
+                (is_due_today(c) or (c.get("known") and not c.get("reps")))
+                and (
+                    not c.get("sentence_audio_generated_at")
+                    or (c.get("sentence_generated_at") and c["sentence_audio_generated_at"] < c["sentence_generated_at"])
+                )
+            )
         )
     ]
     if limit is not None:
