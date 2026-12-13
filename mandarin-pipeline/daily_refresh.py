@@ -2,7 +2,7 @@
 Nightly refresh for cards due today, across hsk3_words, words_phrases
 (source in random_words/idioms), and hanzi_cards. Audio is ElevenLabs v4.
 
-Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 02:00 UTC),
+Runs on GitHub Actions (.github/workflows/mandarin-nightly.yml, 02:17 UTC),
 after both Claude routines (01:00 and 01:30 UTC). Nothing runs on the Mac.
 
 Three tiers do the actual content work, split by what each is capable of —
@@ -1751,7 +1751,7 @@ def main():
     args = parser.parse_args()
 
     # The "Hanzi card authoring review" routine (01:30 UTC) runs before this
-    # (02:00 UTC), so refresh_hanzi's pronunciation_rechecked_since_words
+    # (02:17 UTC), so refresh_hanzi's pronunciation_rechecked_since_words
     # regroups the example words of any card it reordered in the same night.
 
     # Each step used to run unguarded in one big try/except BaseException —
