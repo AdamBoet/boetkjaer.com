@@ -1478,12 +1478,20 @@ function ReviewSession({
   // trace it again from scratch. `redoAttempt` forces a fresh mount each
   // press, even for the same character, so a completed redraw doesn't just
   // sit there stale the next time R is pressed. Only ever entered explicitly
-  // via R — flipping the card on its own must never discard drawn strokes,
-  // so this resets to false only when the card itself changes.
-  const [redoDrawing, setRedoDrawing] = useState(false);
+  // via R — flipping the card on its own must never discard drawn strokes.
+  // Stored as the id of the card R was pressed on, so it's off for any other
+  // card from that card's very first render. (A boolean reset by an effect
+  // stayed true for one render after grading, which briefly mounted a redraw
+  // box for the next card: it took the trackpad pointer lock, was swapped
+  // out at once, and the real box's lock request was then refused, leaving
+  // trackpad mode on but nothing drawable.)
+  const [redoFor, setRedoFor] = useState<string | null>(null);
+  const redoDrawing = !!current && redoFor === current.id;
   const [redoAttempt, setRedoAttempt] = useState(0);
+  // Also forgotten once the card changes, so a learning card that comes back
+  // later in the session (same id) doesn't reopen in redraw mode.
   useEffect(() => {
-    setRedoDrawing(false);
+    setRedoFor(null);
   }, [current?.id]);
 
   // Review timer (session-only, off by default). Each showing of a card is
@@ -1756,7 +1764,7 @@ function ReviewSession({
         // again, resetting the stroke count — on the front or the back,
         // without giving away the answer.
         if (revealed) {
-          setRedoDrawing(true);
+          setRedoFor(current.id);
           const urls = revealAudioUrls(current);
           if (urls.length > 0) playAudioSequence(urls);
         }
