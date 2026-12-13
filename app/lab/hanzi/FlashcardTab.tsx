@@ -79,17 +79,6 @@ const DEFAULT_WORD_COUNT = 3;
 const DEFAULT_SENTENCE_MAX_CHARS = 12;
 const DEFAULT_VOICE = "zm_yunxi";
 
-export const KOKORO_VOICES = [
-  { value: "zm_yunxi", label: "Yunxi (male)" },
-  { value: "zm_yunjian", label: "Yunjian (male)" },
-  { value: "zm_yunxia", label: "Yunxia (male)" },
-  { value: "zm_yunyang", label: "Yunyang (male)" },
-  { value: "zf_xiaobei", label: "Xiaobei (female)" },
-  { value: "zf_xiaoni", label: "Xiaoni (female)" },
-  { value: "zf_xiaoxiao", label: "Xiaoxiao (female)" },
-  { value: "zf_xiaoyi", label: "Xiaoyi (female)" },
-] as const;
-
 function wordCountKey(deck: DeckKey) {
   return `flashcard_word_count_${deck}`;
 }
@@ -638,9 +627,12 @@ function DeckSettingsPopover({
 }) {
   const [maxReviews, setMaxReviews] = useState(() => loadMaxReviews(deckKey));
   const [newCards, setNewCards] = useState(() => loadNewCards(deckKey));
-  const [wordCount, setWordCount] = useState(() => loadWordCount(deckKey));
-  const [sentenceMaxChars, setSentenceMaxChars] = useState(() => loadSentenceMaxChars(deckKey));
-  const [voice, setVoice] = useState(() => loadVoice(deckKey));
+  // No longer editable here (the pipeline has one ElevenLabs voice per card
+  // and fixed practice-word / sentence settings); the stored values are
+  // passed back unchanged so saving the limits never resets them.
+  const [wordCount] = useState(() => loadWordCount(deckKey));
+  const [sentenceMaxChars] = useState(() => loadSentenceMaxChars(deckKey));
+  const [voice] = useState(() => loadVoice(deckKey));
 
   return (
     <div className="fixed inset-0 z-40 bg-black/20 flex items-center justify-center px-4" onClick={onClose}>
@@ -672,48 +664,6 @@ function DeckSettingsPopover({
         <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
           Controls how many cards show up in a review session here. Doesn&apos;t affect Anki&apos;s own limits.
         </p>
-
-        <div className="pt-1 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
-          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 pt-2">Daily refresh</p>
-          {deckKey === "hanzi" ? (
-            <label className="block space-y-1">
-              <span className="text-xs text-zinc-500">Daily practice words</span>
-              <input
-                type="number"
-                min={1}
-                value={wordCount}
-                onChange={(e) => setWordCount(parseInt(e.target.value, 10) || 1)}
-                className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2.5 py-1.5 text-sm tabular-nums text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-              />
-            </label>
-          ) : (
-            <label className="block space-y-1">
-              <span className="text-xs text-zinc-500">Max sentence length (characters)</span>
-              <input
-                type="number"
-                min={1}
-                value={sentenceMaxChars}
-                onChange={(e) => setSentenceMaxChars(parseInt(e.target.value, 10) || 1)}
-                className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2.5 py-1.5 text-sm tabular-nums text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-              />
-            </label>
-          )}
-          <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">Voice</span>
-            <select
-              value={voice}
-              onChange={(e) => setVoice(e.target.value)}
-              className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2.5 py-1.5 text-sm text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-            >
-              {KOKORO_VOICES.map((v) => (
-                <option key={v.value} value={v.value}>{v.label}</option>
-              ))}
-            </select>
-          </label>
-          <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-            Used by the nightly local refresh job — takes effect on this deck&apos;s next daily update, not retroactively.
-          </p>
-        </div>
 
         <button
           onClick={() => {
