@@ -6,12 +6,10 @@
 name: Mandarin nightly
 
 on:
-  schedule:
-    # 02:17 UTC = 03:17 Danish winter time (cron is fixed UTC); after the Claude
-    # writer (01:00) and hanzi review (01:30) routines. Deliberately off the
-    # hour: GitHub delays or drops scheduled runs set on the hour, when its
-    # load peaks (the 02:00 run on 2026-12-13 never started).
-    - cron: "17 2 * * *"
+  # Started nightly at 02:17 UTC by Vercel (/api/pipeline-trigger), not by a
+  # GitHub `schedule`: GitHub never created a scheduled run for this workflow
+  # (13 and 14 Dec 2026, both at 02:00 and 02:17), while Vercel crons fire
+  # every night. The 04:00 UTC watchdog starts it again if it was missed.
   workflow_dispatch:
 
 concurrency:

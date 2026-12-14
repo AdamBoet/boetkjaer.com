@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { sendPushToAll } from "@/lib/push";
+import { dispatchNightlyIfNeeded, tonightWindowStart } from "@/lib/pipeline-dispatch";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // The nightly mandarin-pipeline refresh (daily_refresh.py) runs on GitHub
-// Actions at 02:17 UTC, not on Vercel — if the run never starts (schedule
+// Actions, started at 02:17 UTC by the /api/pipeline-trigger Vercel cron — if the run never starts (schedule
 // skipped, Actions outage), it can't report its own failure (that would
 // require the very process that failed to run). This is the
 // independent, server-side check: it inspects the pipeline_runs heartbeat
@@ -16,11 +17,6 @@ export const maxDuration = 30;
 // during CET, 6am during CEST (Vercel crons are fixed UTC, no DST).
 const MANDARIN = { app: "mandarin" } as const;
 const STUCK_HOURS = 3;
-// Tonight's run must have started after this UTC hour today. It used to be
-// "the last run is over 20 hours old", which a manual run the previous
-// afternoon could satisfy, so a night with no scheduled run went unnoticed
-// (2026-12-13).
-const NIGHTLY_WINDOW_START_UTC_HOUR = 2;
 
 // Settings → Notifications → "Missed or stuck runs". Defaults to on.
 async function watchdogEnabled() {
@@ -55,14 +51,20 @@ async function checkHeartbeat() {
     return "stuck";
   }
 
-  const windowStart = new Date();
-  windowStart.setUTCHours(NIGHTLY_WINDOW_START_UTC_HOUR, 0, 0, 0);
-  if (startedAt < windowStart.getTime()) {
-    await sendPushToAll(
-      "Nightly refresh missed",
-      "Tonight's refresh never started on GitHub Actions. Run \"Mandarin nightly\" there by hand.",
-      MANDARIN
-    );
+  // Tonight's run must have started after 02:00 UTC today. It used to be
+  // "the last run is over 20 hours old", which a manual run the previous
+  // afternoon could satisfy, so a night with no run went unnoticed
+  // (2026-12-13). A missed run is started here as a second try.
+  if (startedAt < tonightWindowStart().getTime()) {
+    let retry: string;
+    try {
+      retry = (await dispatchNightlyIfNeeded()) === "started"
+        ? "Started it now; it takes about 15 minutes."
+        : "A run is queued on GitHub Actions now.";
+    } catch (e) {
+      retry = `Couldn't start it (${e instanceof Error ? e.message : "unknown error"}). Run "Mandarin nightly" on GitHub by hand.`;
+    }
+    await sendPushToAll("Nightly refresh missed", `Tonight's refresh hadn't started by 04:00 UTC. ${retry}`, MANDARIN);
     return "missed";
   }
 
