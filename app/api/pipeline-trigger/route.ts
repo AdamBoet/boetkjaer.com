@@ -4,7 +4,7 @@ import { dispatchNightlyIfNeeded } from "@/lib/pipeline-dispatch";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-// Vercel Cron (see vercel.json) at 02:17 UTC: starts the nightly Mandarin
+// Vercel Cron (see vercel.json) at 02:00 UTC: starts the nightly Mandarin
 // run on GitHub Actions. Does nothing if tonight's run already started.
 export async function GET() {
   try {

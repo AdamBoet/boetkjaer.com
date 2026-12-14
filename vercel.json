@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["dub1"],
   "crons": [
-    { "path": "/api/pipeline-trigger", "schedule": "17 2 * * *" },
+    { "path": "/api/pipeline-trigger", "schedule": "0 2 * * *" },
     { "path": "/api/stats/recompute", "schedule": "0 3 * * *" },
     { "path": "/api/pipeline-watchdog", "schedule": "0 4 * * *" }
   ]

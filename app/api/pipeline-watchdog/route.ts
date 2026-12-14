@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // The nightly mandarin-pipeline refresh (daily_refresh.py) runs on GitHub
-// Actions, started at 02:17 UTC by the /api/pipeline-trigger Vercel cron — if the run never starts (schedule
+// Actions, started at 02:00 UTC by the /api/pipeline-trigger Vercel cron — if the run never starts (schedule
 // skipped, Actions outage), it can't report its own failure (that would
 // require the very process that failed to run). This is the
 // independent, server-side check: it inspects the pipeline_runs heartbeat
