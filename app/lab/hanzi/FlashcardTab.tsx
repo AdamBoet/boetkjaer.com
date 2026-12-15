@@ -1669,11 +1669,27 @@ function ReviewSession({
     setTimerEpoch((n) => n + 1);
   };
 
+  // Going back to a front always means a blank writing box. The box stays
+  // mounted across a flip, so without a new mount key the finished drawing
+  // (and with it the answer) would still be sitting on the front. Also drops
+  // a pending auto-reveal, which would flip the card straight back over.
+  function resetWritingBox() {
+    if (writeCompleteTimer.current) clearTimeout(writeCompleteTimer.current);
+    setRedoFor(null);
+    setRedoAttempt((n) => n + 1);
+  }
+
+  function flipBack() {
+    resetWritingBox();
+    setRevealed(false);
+  }
+
   const undo = useRef<() => void>(() => {});
   undo.current = () => {
     const stack = lastActions.current;
     const action = stack[stack.length - 1];
     if (!action) return;
+    resetWritingBox();
     const patch = {
       interval: action.original.interval,
       factor: action.original.factor,
@@ -1742,7 +1758,7 @@ function ReviewSession({
         // On the back of a not-yet-graded card, Undo just flips back to the
         // front of that same card. Only on the front does it fall through
         // to actually undoing the previous card's grade.
-        if (revealed) { setRevealed(false); return; }
+        if (revealed) { flipBack(); return; }
         undo.current();
         return;
       }
@@ -1846,7 +1862,7 @@ function ReviewSession({
             </div>
           </div>
           <button
-            onClick={() => { if (revealed) setRevealed(false); else undo.current(); }}
+            onClick={() => { if (revealed) flipBack(); else undo.current(); }}
             aria-label="Undo"
             title="Undo (U)"
             className="md:hidden flex items-center justify-center h-9 min-w-[5rem] rounded-lg border border-zinc-200 dark:border-zinc-800/70 text-zinc-400 dark:text-zinc-500 active:bg-zinc-200/60 dark:active:bg-zinc-900 transition-colors"
@@ -1937,7 +1953,7 @@ function ReviewSession({
                   // Same instance stays mounted across the flip — whatever
                   // the user has drawn (finished or not) must never be wiped
                   // out just by revealing the card. Only R (redoDrawing,
-                  // above) or moving to a different card (current.id in the
+                  // above), Undo (resetWritingBox) or moving to a different card (current.id in the
                   // key) mounts a fresh one — the latter matters because the
                   // one-time pointer-lock re-engage effect inside the box
                   // only ever fires on an actual mount, not a character prop
