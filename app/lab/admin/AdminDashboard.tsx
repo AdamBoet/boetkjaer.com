@@ -150,7 +150,7 @@ export default function AdminDashboard({ initialUsers }: { initialUsers: Managed
         <p className="font-medium">New login</p>
         <div className="grid sm:grid-cols-2 gap-3">
           <input className={input} placeholder="Username" aria-label="Username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-          <input className={input} placeholder="Password (8 characters or more)" aria-label="Password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input className={input} placeholder="Password" aria-label="Password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
         <PagePicker pages={pages} onChange={setPages} disabled={busy} />
         {!MANDARIN_FOR_USERS && <p className="text-xs text-zinc-500">Mandarin can be turned on once each user has their own progress.</p>}
