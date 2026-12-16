@@ -48,5 +48,5 @@ export async function authorize(page: PageKey | "admin"): Promise<Auth> {
     return { denied: NextResponse.json({ error: "You're logged out. Log in again; this change was not saved." }, { status: 401 }) };
   }
   if (page === "admin" ? user.isAdmin : canOpen(user, page)) return { user };
-  return { denied: NextResponse.json({ error: "You don't have access to change this." }, { status: 403 }) };
+  return { denied: NextResponse.json({ error: `This browser is logged in as "${user.username || "admin"}", who doesn't have access to this.` }, { status: 403 }) };
 }
