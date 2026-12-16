@@ -112,9 +112,9 @@ function UserRow({ user, onChanged }: { user: ManagedUser; onChanged: (u: Manage
             <button
               className={button}
               disabled={busy}
-              onClick={() => change({ disabled: !user.disabled }, user.disabled ? "They can log in again" : "Login blocked. Their progress is kept.")}
+              onClick={() => change({ disabled: !user.disabled }, user.disabled ? "Account enabled again" : "Account disabled: logged out, no reminders. Their progress is kept.")}
             >
-              {user.disabled ? "Enable login" : "Disable login"}
+              {user.disabled ? "Enable account" : "Disable account"}
             </button>
           </div>
           {message && <p className={`text-xs ${message.bad ? "text-red-500" : "text-zinc-500"}`}>{message.text}</p>}
