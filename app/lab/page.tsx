@@ -1,3 +1,4 @@
+import { requirePage } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import Link from "next/link";
 import { cardDueDiff } from "./hanzi/card-utils";
@@ -27,6 +28,7 @@ function formatInterval(minutes: number) {
 }
 
 export default async function Overview() {
+  await requirePage("overview");
   const today = new Date();
   const monthStart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
   const twoWeeksAgo = new Date(today.getTime() - 14 * 86400_000).toISOString();

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { nextDue, parseInterval, parseName, parseQuiet } from "@/lib/habits";
 
 export async function GET() {
+  const { denied } = await authorize("habits");
+  if (denied) return denied;
   const { data, error } = await supabaseAdmin.from("habits").select("*").order("created_at", { ascending: true });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -11,6 +14,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const body = await req.json();
   const name = parseName(body.name);
   if (!name.ok) return NextResponse.json({ error: name.error }, { status: 400 });

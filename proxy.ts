@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifySessionToken, sessionNeedsRenewal, createSessionToken, sessionCookieOptions, LAB_SESSION_COOKIE } from "@/lib/lab-auth";
+import { readSessionToken, sessionNeedsRenewal, createSessionToken, sessionCookieOptions, LAB_SESSION_COOKIE } from "@/lib/lab-auth";
 
+// First filter only: a valid login cookie. Who may open what is decided in
+// lib/auth.ts, called by every page and route.
 export function proxy(req: NextRequest) {
-  const token = req.cookies.get(LAB_SESSION_COOKIE)?.value;
+  const session = readSessionToken(req.cookies.get(LAB_SESSION_COOKIE)?.value);
 
-  if (verifySessionToken(token)) {
+  if (session) {
     const res = NextResponse.next();
-    if (sessionNeedsRenewal(token)) res.cookies.set(LAB_SESSION_COOKIE, createSessionToken(), sessionCookieOptions());
+    if (sessionNeedsRenewal(session)) {
+      res.cookies.set(LAB_SESSION_COOKIE, createSessionToken(session.userId, session.version), sessionCookieOptions());
+    }
     return res;
   }
 
@@ -28,6 +32,7 @@ export const config = {
     "/api/health/:path*",
     "/api/habits/:path*",
     "/api/settings/:path*",
+    "/api/admin/:path*",
     "/api/grade-card",
     "/api/review-log",
     "/api/review-log-sync",

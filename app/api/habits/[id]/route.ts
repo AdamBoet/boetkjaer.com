@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { nextDue, parseInterval, parseName, parseQuiet } from "@/lib/habits";
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
 
   const { error } = await supabaseAdmin.from("habits").delete().eq("id", id);
@@ -13,6 +16,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
   const body = await req.json();
   const update: Record<string, unknown> = {};

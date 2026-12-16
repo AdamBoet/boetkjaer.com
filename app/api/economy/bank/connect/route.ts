@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { eb, BANK_REDIRECT_URL } from "@/lib/enable-banking";
 
 const ALLOWED = new Set(["Danske Bank", "Revolut"]);
@@ -8,6 +9,8 @@ const CONSENT_DAYS = 180; // max both banks allow
 // Starts the bank login: returns the bank's authorisation URL. The state is
 // kept in a short-lived cookie and checked again in the callback.
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { aspsp } = await req.json();
   if (!ALLOWED.has(aspsp)) return NextResponse.json({ error: "Unknown bank" }, { status: 400 });
 

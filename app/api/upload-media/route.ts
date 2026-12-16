@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const BUCKET = "mandarin-media";
@@ -12,6 +13,8 @@ const TABLES = {
 } as const;
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { source, id, filename, contentType, contentBase64 } = await req.json();
   const config = TABLES[source as keyof typeof TABLES];
   if (!config) return NextResponse.json({ error: `Unknown source "${source}"` }, { status: 400 });

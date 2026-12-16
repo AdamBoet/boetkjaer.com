@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Same bucket as upload-media/route.ts and supabase_helpers.py's upload_media().
@@ -12,6 +13,8 @@ type TargetSource = (typeof TARGET_SOURCES)[number];
 // by target_source so the random_words and idioms upload buttons each only
 // see their own pending screenshots.
 export async function GET(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const targetSource = req.nextUrl.searchParams.get("targetSource") || "random_words";
   const { data, error } = await supabaseAdmin
     .from("screenshot_queue")
@@ -24,6 +27,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await req.json();
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
@@ -45,6 +50,8 @@ export async function DELETE(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { filename, contentType, contentBase64, targetSource } = await req.json();
   if (!filename || !contentBase64) {
     return NextResponse.json({ error: "filename and contentBase64 are required" }, { status: 400 });

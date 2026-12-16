@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Include/exclude an account from the sync.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
   const { included } = await req.json();
   if (typeof included !== "boolean") return NextResponse.json({ error: "included must be true or false" }, { status: 400 });

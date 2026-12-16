@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { UNCATEGORIZED } from "@/lib/bank-sync";
 
@@ -6,6 +7,8 @@ import { UNCATEGORIZED } from "@/lib/bank-sync";
 // to existing uncategorised bank transactions whose merchant contains it
 // (same matching as lib/bank-sync.ts).
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { merchant, category } = await req.json();
   if (typeof merchant !== "string" || !merchant.trim() || typeof category !== "string" || !category.trim()) {
     return NextResponse.json({ error: "merchant and category are required" }, { status: 400 });

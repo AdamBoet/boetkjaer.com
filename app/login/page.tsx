@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { switchDeviceUser } from "@/lib/device-data";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -22,10 +23,16 @@ export default function LoginPage() {
     });
 
     if (res.ok) {
-      router.push("/lab");
+      const { home, userId } = await res.json();
+      try {
+        switchDeviceUser(String(userId));
+      } catch {
+        // Storage blocked or full: carry on with what's there.
+      }
+      router.push(home);
       router.refresh();
     } else {
-      setError("Invalid credentials");
+      setError((await res.json().catch(() => null))?.error ?? "Login failed");
       setLoading(false);
     }
   }

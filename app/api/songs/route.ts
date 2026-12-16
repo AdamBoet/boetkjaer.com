@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { findSong, getSong } from "@/lib/lrclib";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const COLUMNS = "id, title, artist, lyrics";
 
 export async function GET() {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { data, error } = await supabaseAdmin
     .from("songs")
     .select(COLUMNS)
@@ -17,6 +20,8 @@ export async function GET() {
 // suggestion) and fetches the lyrics here, so what gets stored always went
 // through the same cleaning and conversion.
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { lrclibId, title, artist, durationSeconds } = await req.json();
   const hasId = Number.isSafeInteger(lrclibId) && lrclibId > 0;
   const hasName = typeof title === "string" && !!title && typeof artist === "string" && !!artist;
@@ -59,6 +64,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const id = Number(req.nextUrl.searchParams.get("id"));
   if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ error: "id must be a positive integer" }, { status: 400 });

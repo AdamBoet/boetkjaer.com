@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const DEFAULT_FACTOR = 2500;
@@ -8,6 +9,8 @@ const DEFAULT_FACTOR = 2500;
 // Previously `known` was derived entirely from whether the word existed as
 // a note in the Anki "HSK 1-6 vocabulary" deck.
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { word, known } = await req.json();
   if (typeof word !== "string" || typeof known !== "boolean") {
     return NextResponse.json({ error: "word (string) and known (boolean) are required" }, { status: 400 });

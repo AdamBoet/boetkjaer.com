@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 // Turn a fixed-time daily reminder (e.g. 'weight') on/off or move it.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
   const { enabled, at_time } = await req.json();
   const update: { enabled?: boolean; at_time?: string; updated_at: string } = { updated_at: new Date().toISOString() };

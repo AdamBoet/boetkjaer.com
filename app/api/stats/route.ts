@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { fetchReviewLogRows } from "@/lib/review-log";
 import { aggregateReviewLog } from "@/lib/stats-aggregate";
@@ -13,6 +14,8 @@ const DECKS = ["all", "hanzi", "hsk3", "random_words", "idioms"];
 // only fires the very first time a deck has no cached row yet, so the cache
 // is self-seeding rather than requiring a manual first run.
 export async function GET(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const deck = req.nextUrl.searchParams.get("deck") ?? "all";
   if (!DECKS.includes(deck)) return NextResponse.json({ error: "Unknown deck filter" }, { status: 400 });
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const hanzi = require("hanzi");
 
@@ -78,6 +79,8 @@ function lookupSegment(word: string): Segment {
 }
 
 export async function GET(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const text = req.nextUrl.searchParams.get("text");
   if (!text) return NextResponse.json({ error: "Missing text" }, { status: 400 });
 

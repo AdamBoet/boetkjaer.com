@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
   const { label, value, secret } = await req.json();
   const update: { label?: string; value?: string; secret?: boolean } = {};
@@ -28,6 +31,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
   const { error } = await supabaseAdmin.from("personal_info").delete().eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

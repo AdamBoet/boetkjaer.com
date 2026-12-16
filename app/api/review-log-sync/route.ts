@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { rows } = await req.json();
   if (!Array.isArray(rows) || rows.length === 0) return NextResponse.json({ ok: true, inserted: 0 });
 
@@ -29,6 +32,8 @@ export async function POST(req: NextRequest) {
 // not just revert the card's scheduling — otherwise the Statistics charts
 // keep counting a review that was un-done.
 export async function DELETE(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { source, db_id, review_id } = await req.json();
   const { error } = await supabaseAdmin
     .from("review_log")

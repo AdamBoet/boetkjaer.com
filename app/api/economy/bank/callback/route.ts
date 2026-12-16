@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { eb, accountIban, type EbSession } from "@/lib/enable-banking";
 import { syncBankAccounts } from "@/lib/bank-sync";
@@ -18,6 +19,8 @@ function back(req: NextRequest, params: Record<string, string>) {
 // stores the connection and its accounts, and runs the first sync. New
 // accounts start importing from the 1st of the current month.
 export async function GET(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const q = req.nextUrl.searchParams;
   if (q.get("error")) return back(req, { bank_error: q.get("error_description") || q.get("error")! });
   const code = q.get("code");

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Session-limit settings (new cards/day, max reviews/session) per deck —
 // kept in Supabase (not just localStorage) so they're the same on every
 // device instead of drifting between phone and desktop.
 export async function GET() {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { data, error } = await supabaseAdmin.from("hanzi_settings").select("*");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -31,6 +34,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { deck, newCards, maxReviews, wordCount, sentenceMaxChars, voice } = await req.json();
   if (!deck) return NextResponse.json({ error: "Missing deck" }, { status: 400 });
 

@@ -3,17 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import SettingsButton from "./Settings";
+import { menuFor, type SessionUser } from "@/lib/pages";
 import { useReviewing } from "./ReviewingContext";
 
-const nav = [
-  { href: "/lab", label: "Overview", icon: "⊞" },
-  { href: "/lab/hanzi", label: "Mandarin", icon: "字" },
-  { href: "/lab/economy", label: "Economy", icon: "$" },
-  { href: "/lab/weight", label: "Weight", icon: "⚖\uFE0E" },
-  { href: "/lab/habits", label: "Habits", icon: "✓" },
-];
-
-export default function Sidebar() {
+export default function Sidebar({ user }: { user: SessionUser }) {
   const pathname = usePathname();
   const { reviewing } = useReviewing();
 
@@ -31,7 +24,7 @@ export default function Sidebar() {
         <p className="text-xs font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-widest px-3 mb-3">
           Bøtkjær Labs
         </p>
-        {nav.map(({ href, label, icon }) => {
+        {menuFor(user).map(({ href, label, icon }) => {
           const active = pathname === href;
           return (
             <Link
@@ -50,7 +43,7 @@ export default function Sidebar() {
         })}
 
         <div className="mt-auto">
-          <SettingsButton className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
+          <SettingsButton isAdmin={user.isAdmin} className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
         </div>
       </aside>
     </div>

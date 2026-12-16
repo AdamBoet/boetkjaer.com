@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { sendPushToAll } from "@/lib/push";
 
 // Sends the habit's reminder right now, without touching its schedule.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { id } = await params;
 
   const { data: habit, error } = await supabaseAdmin.from("habits").select("name").eq("id", id).maybeSingle();

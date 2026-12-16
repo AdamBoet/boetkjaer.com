@@ -4,14 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import SettingsButton from "./Settings";
-
-const nav = [
-  { href: "/lab", label: "Overview", icon: "⊞" },
-  { href: "/lab/hanzi", label: "Mandarin", icon: "字" },
-  { href: "/lab/economy", label: "Economy", icon: "$" },
-  { href: "/lab/weight", label: "Weight", icon: "⚖\uFE0E" },
-  { href: "/lab/habits", label: "Habits", icon: "✓" },
-];
+import { menuFor, type SessionUser } from "@/lib/pages";
 
 function MenuIcon({ open }: { open: boolean }) {
   return (
@@ -32,7 +25,7 @@ function MenuIcon({ open }: { open: boolean }) {
   );
 }
 
-export default function MobileNav() {
+export default function MobileNav({ user }: { user: SessionUser }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -67,7 +60,7 @@ export default function MobileNav() {
             ref={panelRef}
             className="fixed top-[49px] left-0 right-0 z-40 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-lg p-2"
           >
-            {nav.map(({ href, label, icon }) => {
+            {menuFor(user).map(({ href, label, icon }) => {
               const active = pathname === href;
               return (
                 <Link
@@ -86,7 +79,7 @@ export default function MobileNav() {
             })}
 
             <div className="mt-1 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-              <SettingsButton className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
+              <SettingsButton isAdmin={user.isAdmin} className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
             </div>
           </div>
         </>

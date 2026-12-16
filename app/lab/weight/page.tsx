@@ -1,3 +1,4 @@
+import { requirePage } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import HealthDashboard from "./HealthDashboard";
 import { type WeightEntry } from "./types";
@@ -5,6 +6,7 @@ import { type WeightEntry } from "./types";
 export const dynamic = "force-dynamic";
 
 export default async function HealthPage() {
+  await requirePage("weight");
   const { data, error } = await supabaseAdmin
     .from("health_weight_entries")
     .select("*")

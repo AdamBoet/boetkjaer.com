@@ -1,3 +1,4 @@
+import { requirePage } from "@/lib/auth";
 import type { Metadata } from "next";
 import HanziDashboard from "./HanziDashboard";
 import { fetchMandarinData } from "./fetch-mandarin-data";
@@ -14,6 +15,7 @@ export const metadata: Metadata = {
 };
 
 export default async function HanziPage() {
+  await requirePage("mandarin");
   const { stats, cards, wordsPhrases, hsk3Coverage } = await fetchMandarinData();
 
   return (

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Scheduling-only sync for words_phrases (Random words / 中文的谚语/成语),
@@ -6,6 +7,8 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 // an upsert here never touches the content fields (word/pinyin/meaning/...)
 // that scripts/sync-words-phrases.mjs is responsible for.
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("admin");
+  if (denied) return denied;
   const { rows } = await req.json();
   if (!Array.isArray(rows) || rows.length === 0) return NextResponse.json({ ok: true });
 

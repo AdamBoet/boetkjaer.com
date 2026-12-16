@@ -1,3 +1,4 @@
+import { requirePage } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { ensureMonthlyFixedTransactions } from "@/lib/economy";
 import EconomyDashboard from "./EconomyDashboard";
@@ -6,10 +7,11 @@ import { type Transaction, type RecurringItem, type Category } from "./types";
 export const dynamic = "force-dynamic";
 
 export default async function EconomyPage() {
+  const user = await requirePage("economy");
   // Only fixed items marked "expected until the bank payment arrives" (e.g.
   // SU) create a placeholder transaction; see lib/economy.ts.
   const [, { data: recurringItems }, { data: categories }] = await Promise.all([
-    ensureMonthlyFixedTransactions(),
+    user.isAdmin ? ensureMonthlyFixedTransactions() : null,
     supabaseAdmin.from("economy_recurring_items").select("*").order("created_at", { ascending: true }),
     supabaseAdmin.from("economy_categories").select("*").order("name", { ascending: true }),
   ]);

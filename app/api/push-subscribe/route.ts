@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Stores/removes Web Push subscriptions so the local sentence-refresh
@@ -6,6 +7,7 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 // and Habit Helper can send reminders. `app` says which home-screen app the
 // subscription came from: "general" (Bøtkjær Labs) or "mandarin" (暴实验室).
 export async function POST(req: NextRequest) {
+  if (!(await currentUser())) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
   const sub = await req.json();
   if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
     return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });
@@ -28,6 +30,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (!(await currentUser())) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
   const { endpoint } = await req.json();
   if (!endpoint) return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
 

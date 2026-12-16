@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { fetchReviewLogRows } from "@/lib/review-log";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
@@ -18,6 +19,8 @@ export const dynamic = "force-dynamic";
 // caller can't tell "introduced today" from "introduced yesterday, still
 // learning" using only the windowed rows.
 export async function GET(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const since = req.nextUrl.searchParams.get("since") ?? undefined;
   try {
     const rows = await fetchReviewLogRows({ since });

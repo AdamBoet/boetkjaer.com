@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorize } from "@/lib/auth";
 import { isCardSource, splitUpdates } from "@/lib/card-fields";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
@@ -10,6 +11,8 @@ const TABLES = {
 } as const;
 
 export async function POST(req: NextRequest) {
+  const { denied } = await authorize("mandarin");
+  if (denied) return denied;
   const { source, id, updates } = await req.json();
   if (!isCardSource(source)) return NextResponse.json({ error: `Unknown source "${source}"` }, { status: 400 });
   if (id == null || !updates || typeof updates !== "object") {
