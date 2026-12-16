@@ -1,5 +1,7 @@
 "use client";
 
+import { useIsAdmin } from "@/app/components/UserContext";
+import { decksFor } from "@/lib/decks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type HanziCard } from "./CharacterGrid";
@@ -366,6 +368,7 @@ export default function StatsTab({
   hsk3Coverage: Hsk3Coverage;
   wordsPhrases: WordPhrase[];
 }) {
+  const isAdmin = useIsAdmin();
   const [horizon, setHorizon] = useState<Horizon>("1m");
   const [includeBacklog, setIncludeBacklog] = useState(true);
   const [deckFilter, setDeckFilter] = useState<DeckKey | "all">("all");
@@ -552,7 +555,7 @@ export default function StatsTab({
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center flex-wrap gap-1 rounded-lg border border-zinc-200 dark:border-zinc-700 p-0.5 w-fit">
-          {(["all", "hanzi", "hsk3", "random_words", "idioms"] as const).map((k) => (
+          {(["all", ...decksFor(isAdmin)] as const).map((k) => (
             <button
               key={k}
               onClick={() => setDeckFilter(k)}

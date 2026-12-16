@@ -7,7 +7,8 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 // and Habit Helper can send reminders. `app` says which home-screen app the
 // subscription came from: "general" (Bøtkjær Labs) or "mandarin" (暴实验室).
 export async function POST(req: NextRequest) {
-  if (!(await currentUser())) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
   const sub = await req.json();
   if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
     return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest) {
 
   const { error } = await supabaseAdmin.from("push_subscriptions").upsert(
     {
+      user_id: user.id, // whoever is logged in on this device now
       endpoint: sub.endpoint,
       p256dh: sub.keys.p256dh,
       auth: sub.keys.auth,
@@ -30,11 +32,12 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!(await currentUser())) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "You're logged out." }, { status: 401 });
   const { endpoint } = await req.json();
   if (!endpoint) return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
 
-  const { error } = await supabaseAdmin.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  const { error } = await supabaseAdmin.from("push_subscriptions").delete().eq("endpoint", endpoint).eq("user_id", user.id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   return NextResponse.json({ ok: true });

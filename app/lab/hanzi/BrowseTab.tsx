@@ -1,8 +1,11 @@
 "use client";
 
+import { useIsAdmin } from "@/app/components/UserContext";
+import { decksFor } from "@/lib/decks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { LEVELS, type Hsk3Coverage } from "./Hsk3Grid";
+import { type Hsk3Coverage } from "./Hsk3Grid";
+import { LEVELS } from "./hsk3-levels";
 import { type HanziCard } from "./CharacterGrid";
 import {
   type WordPhrase,
@@ -328,6 +331,17 @@ function ColumnsMenu({
   );
 }
 
+// The cards are shared, so only the admin gets the editor below.
+function CardDetails({ row }: { row: Row }) {
+  const lines = [row.sub, row.back, row.components, row.examples, row.sentence, row.sentencePinyin, row.sentenceMeaning];
+  return (
+    <div className="space-y-1.5 text-sm text-zinc-600 dark:text-zinc-300">
+      <p className="text-2xl leading-none text-zinc-900 dark:text-zinc-100">{row.front}</p>
+      {lines.map((line, i) => line && <p key={i} className="whitespace-pre-line">{line}</p>)}
+    </div>
+  );
+}
+
 function CardEditor({
   row,
   onSaved,
@@ -624,6 +638,7 @@ export default function BrowseTab({
   focusCard?: { source: DeckKey; dbId: number | string } | null;
   onFocusHandled?: () => void;
 }) {
+  const isAdmin = useIsAdmin();
   const [query, setQuery] = useState("");
   const [deckFilter, setDeckFilter] = useState<DeckKey | "all">("all");
   const [levelFilter, setLevelFilter] = useState<string | null>(null);
@@ -1036,7 +1051,7 @@ export default function BrowseTab({
           }}
           label="All decks"
         />
-        {(["hanzi", "hsk3", "random_words", "idioms"] as const).map((k) => (
+        {decksFor(isAdmin).map((k) => (
           <FilterChip
             key={k}
             active={deckFilter === k}
@@ -1076,7 +1091,7 @@ export default function BrowseTab({
           <div>
             <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-600">Decks</p>
             <div className="space-y-0.5">
-              {(["hanzi", "hsk3", "random_words", "idioms"] as const).map((k) =>
+              {decksFor(isAdmin).map((k) =>
                 k === "hsk3" ? (
                   <div key={k}>
                     <div className="flex items-center gap-0.5">
@@ -1230,11 +1245,15 @@ export default function BrowseTab({
                     </div>
                     {isSelected && (
                       <div className="border-b border-zinc-100 dark:border-zinc-800 px-4 py-4 bg-zinc-50 dark:bg-zinc-800/40">
-                        <CardEditor
-                          row={row}
-                          onSaved={(patch) => setOverrides((o) => ({ ...o, [row.id]: { ...o[row.id], ...patch } }))}
-                          onClose={() => setSelectedId(null)}
-                        />
+                        {isAdmin ? (
+                          <CardEditor
+                            row={row}
+                            onSaved={(patch) => setOverrides((o) => ({ ...o, [row.id]: { ...o[row.id], ...patch } }))}
+                            onClose={() => setSelectedId(null)}
+                          />
+                        ) : (
+                          <CardDetails row={row} />
+                        )}
                       </div>
                     )}
                   </div>

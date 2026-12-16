@@ -1,5 +1,7 @@
 "use client";
 
+import { LEVELS } from "./hsk3-levels";
+import { useIsAdmin } from "@/app/components/UserContext";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { tileStyle as masteryTileStyle, computeTooltipPos } from "./CharacterGrid";
 
@@ -33,15 +35,6 @@ export interface Hsk3Coverage {
   updatedAt: string;
 }
 
-export const LEVELS: { key: string; label: string }[] = [
-  { key: "hsk1", label: "HSK 1" },
-  { key: "hsk2", label: "HSK 2" },
-  { key: "hsk3", label: "HSK 3" },
-  { key: "hsk4", label: "HSK 4" },
-  { key: "hsk5", label: "HSK 5" },
-  { key: "hsk6", label: "HSK 6" },
-  { key: "hsk7-9", label: "HSK 7–9" },
-];
 
 // Same difficulty formula as HanziDashboard.tsx: percentile-ranks every known,
 // reviewed word by forget rate + lapse count + interval length, 0 (easy) .. 1 (hard).
@@ -347,6 +340,7 @@ function LevelPanel({
   isDark: boolean;
   onToggleKnown?: (word: string, known: boolean) => void;
 }) {
+  const isAdmin = useIsAdmin(); // others start with the whole deck, so only reviewed words are coloured
   const [hovered, setHovered] = useState<Hsk3Word | null>(null);
   const [pinned, setPinned] = useState<Hsk3Word | null>(null);
   const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 });
@@ -402,7 +396,7 @@ function LevelPanel({
           <div
             key={w.word}
             className="flex items-center justify-center rounded-md sm:rounded-lg border h-10 sm:h-16 cursor-default transition-transform hover:scale-110 hover:z-10"
-            style={tileStyle(w, scoreMap.get(w.word), isDark)}
+            style={tileStyle(isAdmin || (w.reps ?? 0) > 0 ? w : { ...w, known: false }, scoreMap.get(w.word), isDark)}
             onMouseEnter={() => { cancelHide(); if (!pinned) scheduleShow(w); }}
             onMouseLeave={() => { cancelShow(); scheduleHide(); }}
             onClick={(e) => handleTileClick(e, w)}

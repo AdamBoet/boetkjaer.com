@@ -19,11 +19,11 @@ export const dynamic = "force-dynamic";
 // caller can't tell "introduced today" from "introduced yesterday, still
 // learning" using only the windowed rows.
 export async function GET(req: NextRequest) {
-  const { denied } = await authorize("mandarin");
+  const { user, denied } = await authorize("mandarin");
   if (denied) return denied;
   const since = req.nextUrl.searchParams.get("since") ?? undefined;
   try {
-    const rows = await fetchReviewLogRows({ since });
+    const rows = await fetchReviewLogRows(user.id, { since });
     if (!since) return NextResponse.json({ rows });
 
     const learnIds = [...new Set(rows.filter((r) => r.review_type === 0).map((r) => String(r.db_id)))];
@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
       const { data, error } = await supabaseAdmin
         .from("review_log")
         .select("source, db_id")
+        .eq("user_id", user.id)
         .lt("reviewed_at", since)
         .in("db_id", learnIds);
       if (error) throw new Error(error.message);

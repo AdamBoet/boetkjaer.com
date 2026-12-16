@@ -6,10 +6,10 @@ import { type WeightEntry } from "./types";
 export const dynamic = "force-dynamic";
 
 export default async function HealthPage() {
-  await requirePage("weight");
+  const user = await requirePage("weight");
   const { data, error } = await supabaseAdmin
     .from("health_weight_entries")
-    .select("*")
+    .select("*").eq("user_id", user.id)
     .order("created_at", { ascending: false });
 
   return (

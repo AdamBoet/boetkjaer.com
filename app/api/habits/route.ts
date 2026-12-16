@@ -4,9 +4,9 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 import { nextDue, parseInterval, parseName, parseQuiet } from "@/lib/habits";
 
 export async function GET() {
-  const { denied } = await authorize("habits");
+  const { user, denied } = await authorize("habits");
   if (denied) return denied;
-  const { data, error } = await supabaseAdmin.from("habits").select("*").order("created_at", { ascending: true });
+  const { data, error } = await supabaseAdmin.from("habits").select("*").eq("user_id", user.id).order("created_at", { ascending: true });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("habits");
   if (denied) return denied;
   const body = await req.json();
   const name = parseName(body.name);
@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
   const { data, error } = await supabaseAdmin
     .from("habits")
     .insert({
+      user_id: user.id,
       name: name.value,
       interval_minutes: interval.value,
       ...quiet.value,

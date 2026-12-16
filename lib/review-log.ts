@@ -17,14 +17,15 @@ const PAGE_SIZE = 1000;
 // front lets every remaining page fire in parallel instead of paging
 // through sequentially, which used to mean one full network round trip per
 // 1000 rows before the next page could even start.
-export async function fetchReviewLogRows(filters: { since?: string; source?: string } = {}): Promise<ReviewLogRow[]> {
+export async function fetchReviewLogRows(userId: number, filters: { since?: string } = {}): Promise<ReviewLogRow[]> {
   function baseQuery(withCount: boolean) {
     let q = supabaseAdmin
       .from("review_log")
       .select(SELECT_COLUMNS, withCount ? { count: "exact" } : undefined)
-      .order("reviewed_at", { ascending: true });
+      .eq("user_id", userId)
+      .order("reviewed_at", { ascending: true })
+      .order("id", { ascending: true });
     if (filters.since) q = q.gte("reviewed_at", filters.since);
-    if (filters.source) q = q.eq("source", filters.source);
     return q;
   }
 

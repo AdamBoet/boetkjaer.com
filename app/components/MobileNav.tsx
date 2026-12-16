@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import SettingsButton from "./Settings";
+import { useReviewing } from "./ReviewingContext";
 import { menuFor, type SessionUser } from "@/lib/pages";
 
 function MenuIcon({ open }: { open: boolean }) {
@@ -27,6 +28,7 @@ function MenuIcon({ open }: { open: boolean }) {
 
 export default function MobileNav({ user }: { user: SessionUser }) {
   const pathname = usePathname();
+  const { reviewing } = useReviewing();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -34,7 +36,8 @@ export default function MobileNav({ user }: { user: SessionUser }) {
 
   // The Mandarin page uses the full mobile screen itself (own tab bar,
   // review UI) — the shared header/hamburger would just eat space there.
-  if (pathname?.startsWith("/lab/hanzi")) return null;
+  // Other users do get it outside reviews: it's their only way to log out.
+  if (pathname?.startsWith("/lab/hanzi") && (user.isAdmin || reviewing)) return null;
 
   return (
     <div className="md:hidden">
@@ -79,7 +82,7 @@ export default function MobileNav({ user }: { user: SessionUser }) {
             })}
 
             <div className="mt-1 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-              <SettingsButton isAdmin={user.isAdmin} className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
+              <SettingsButton className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
             </div>
           </div>
         </>

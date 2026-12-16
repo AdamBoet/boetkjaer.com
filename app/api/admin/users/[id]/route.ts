@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorize } from "@/lib/auth";
-import { createSessionToken, hashPassword, sessionCookieOptions, LAB_SESSION_COOKIE } from "@/lib/lab-auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
-import { PASSWORD_RULE, USER_COLUMNS, userError, validPages, validPassword } from "@/lib/users";
+import { USER_COLUMNS, userError, validPages } from "@/lib/users";
 
 // There is deliberately no DELETE: a user is disabled, so their progress stays.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { user: admin, denied } = await authorize("admin");
+  const { denied } = await authorize("admin");
   if (denied) return denied;
   const id = Number((await params).id);
   const body = await req.json();
@@ -24,22 +23,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (target.role === "admin" && Object.keys(patch).length) {
     return NextResponse.json({ error: "The admin always has access to everything" }, { status: 400 });
   }
-  if (body.password !== undefined) {
-    if (!validPassword(body.password)) return NextResponse.json({ error: PASSWORD_RULE }, { status: 400 });
-    patch.password_hash = await hashPassword(body.password);
-    if (target.role === "admin") patch.username = admin.username || process.env.LAB_AUTH_USER;
-  }
   if (!Object.keys(patch).length) return NextResponse.json({ error: "Nothing to change" }, { status: 400 });
 
-  const version = target.session_version + 1;
-  const logsOut = patch.password_hash !== undefined || patch.disabled === true;
-  if (logsOut) patch.session_version = version;
+  if (patch.disabled === true) patch.session_version = target.session_version + 1; // logs them out
 
   const { data, error } = await supabaseAdmin.from("app_users").update(patch).eq("id", id).select(USER_COLUMNS).single();
   if (error) return NextResponse.json({ error: userError(error) }, { status: 400 });
-
-  const res = NextResponse.json({ user: data });
-  // Changing your own password logs out your other devices, not this one.
-  if (logsOut && id === admin.id) res.cookies.set(LAB_SESSION_COOKIE, createSessionToken(id, version), sessionCookieOptions());
-  return res;
+  return NextResponse.json({ user: data });
 }

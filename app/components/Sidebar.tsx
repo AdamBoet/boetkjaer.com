@@ -43,7 +43,7 @@ export default function Sidebar({ user }: { user: SessionUser }) {
         })}
 
         <div className="mt-auto">
-          <SettingsButton isAdmin={user.isAdmin} className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
+          <SettingsButton className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors" />
         </div>
       </aside>
     </div>

@@ -3,7 +3,7 @@ import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(req: NextRequest) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("economy");
   if (denied) return denied;
   const { name } = await req.json();
 
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
 
   const { data, error } = await supabaseAdmin
     .from("economy_categories")
-    .insert({ name: name.trim() })
+    .insert({ user_id: user.id, name: name.trim() })
     .select()
     .single();
 

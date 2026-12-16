@@ -3,11 +3,11 @@ import { authorize } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("weight");
   if (denied) return denied;
   const { id } = await params;
 
-  const { error } = await supabaseAdmin.from("health_weight_entries").delete().eq("id", id);
+  const { error } = await supabaseAdmin.from("health_weight_entries").delete().eq("id", id).eq("user_id", user.id);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -15,7 +15,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("weight");
   if (denied) return denied;
   const { id } = await params;
   const { weight_kg, created_at } = await req.json();
@@ -42,7 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { data, error } = await supabaseAdmin
     .from("health_weight_entries")
     .update(update)
-    .eq("id", id)
+    .eq("id", id).eq("user_id", user.id)
     .select()
     .maybeSingle();
 

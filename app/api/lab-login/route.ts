@@ -1,13 +1,13 @@
 import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { homeFor } from "@/lib/auth";
-import { checkPassword, createSessionToken, hashPassword, hmac, sessionCookieOptions, LAB_SESSION_COOKIE } from "@/lib/lab-auth";
+import { checkPassword, createSessionToken, decryptPassword, encryptPassword, hashPassword, hmac, sessionCookieOptions, LAB_SESSION_COOKIE } from "@/lib/lab-auth";
 import { isPageKey } from "@/lib/pages";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const WINDOW_MIN = 15;
 const MAX_FAILURES = 10;
-const COLUMNS = "id, username, password_hash, role, pages, disabled, session_version";
+const COLUMNS = "id, username, password_hash, password_enc, role, pages, disabled, session_version";
 
 const same = (a: string, b: string) => timingSafeEqual(Buffer.from(hmac(a)), Buffer.from(hmac(b)));
 
@@ -55,7 +55,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
-  await supabaseAdmin.from("app_users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id);
+  const storeCopy = user.role !== "admin" && decryptPassword(user.password_enc) !== password;
+  await supabaseAdmin
+    .from("app_users")
+    .update({ last_login_at: new Date().toISOString(), ...(storeCopy ? { password_enc: encryptPassword(password) } : {}) })
+    .eq("id", user.id);
   const home = homeFor({
     id: user.id,
     username: user.username ?? username,

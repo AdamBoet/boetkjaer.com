@@ -7,6 +7,7 @@ export const MAX_INTERVAL = 43200; // 30 days
 
 export type HabitRow = {
   id: number;
+  user_id: number;
   name: string;
   interval_minutes: number;
   quiet_start: string | null; // "HH:MM:SS"

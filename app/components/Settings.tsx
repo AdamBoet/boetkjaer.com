@@ -331,10 +331,9 @@ function GeneralTab() {
   );
 }
 
-// Personal info and notifications are Adam's; other users only get General.
-export default function SettingsButton({ className, isAdmin }: { className: string; isAdmin: boolean }) {
+export default function SettingsButton({ className }: { className: string }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>(isAdmin ? "personal" : "general");
+  const [tab, setTab] = useState<Tab>("personal");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -345,12 +344,8 @@ export default function SettingsButton({ className, isAdmin }: { className: stri
   }, [open]);
 
   const tabs: { id: Tab; label: string }[] = [
-    ...(isAdmin
-      ? ([
-          { id: "personal", label: "Personal" },
-          { id: "notifications", label: "Notifications" },
-        ] as const)
-      : []),
+    { id: "personal", label: "Personal" },
+    { id: "notifications", label: "Notifications" },
     { id: "general", label: "General" },
   ];
 

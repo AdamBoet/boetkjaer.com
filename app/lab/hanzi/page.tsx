@@ -15,8 +15,8 @@ export const metadata: Metadata = {
 };
 
 export default async function HanziPage() {
-  await requirePage("mandarin");
-  const { stats, cards, wordsPhrases, hsk3Coverage } = await fetchMandarinData();
+  const user = await requirePage("mandarin");
+  const { stats, cards, wordsPhrases, hsk3Coverage } = await fetchMandarinData(user);
 
   return (
     <HanziDashboard

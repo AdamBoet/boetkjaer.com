@@ -1,9 +1,11 @@
 "use client";
 
+import { useIsAdmin } from "@/app/components/UserContext";
 import { Fragment, useMemo, useState, useEffect, useRef } from "react";
 import { useTheme } from "next-themes";
 import { type HanziCard } from "./CharacterGrid";
-import Hsk3Grid, { type Hsk3Coverage, LEVELS } from "./Hsk3Grid";
+import Hsk3Grid, { type Hsk3Coverage } from "./Hsk3Grid";
+import { LEVELS } from "./hsk3-levels";
 import FlashcardTab, { type WordPhrase, type DeckKey, type CardStatPatch, isNeverStudied } from "./FlashcardTab";
 import { LearnedWordsProvider } from "./WordLookup";
 import HanziTab from "./HanziTab";
@@ -196,6 +198,7 @@ export default function HanziDashboard({
   hsk3Coverage: Hsk3Coverage;
   wordsPhrases: WordPhrase[];
 }) {
+  const isAdmin = useIsAdmin();
   const [stats, setStats] = useState(initialStats);
   const [cards, setCards] = useState(initialCards);
   const [hsk3Coverage, setHsk3Coverage] = useState(initialHsk3Coverage);
@@ -209,10 +212,22 @@ export default function HanziDashboard({
     const set = new Set<string>();
     for (const c of cards) if (!isNeverStudied(c.reps)) set.add(c.character);
     for (const { key } of LEVELS)
-      for (const w of hsk3Coverage.levels[key] ?? []) if (w.known) set.add(w.word);
+      for (const w of hsk3Coverage.levels[key] ?? []) if (w.known && (isAdmin || !isNeverStudied(w.reps))) set.add(w.word);
     for (const w of wordsPhrases) if (w.word) set.add(w.word.trim());
     return set;
-  }, [cards, hsk3Coverage, wordsPhrases]);
+  }, [cards, hsk3Coverage, wordsPhrases, isAdmin]);
+  // Adam only adds words to his deck that he knows, so for him "known" is the
+  // deck. Everyone else starts with the whole deck and knows what they've reviewed.
+  const gridCoverage = useMemo(() => {
+    if (isAdmin) return hsk3Coverage;
+    const summary = Object.fromEntries(
+      Object.entries(hsk3Coverage.levels).map(([key, words]) => [
+        key,
+        { total: words.length, known: words.filter((w) => w.known && !isNeverStudied(w.reps)).length },
+      ])
+    );
+    return { ...hsk3Coverage, summary };
+  }, [hsk3Coverage, isAdmin]);
   const [loading, setLoading] = useState(false);
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -670,11 +685,11 @@ export default function HanziDashboard({
 
   return (
     <LearnedWordsProvider words={learnedWords}>
-    <div className="w-full space-y-8 -mt-20 pt-4 md:mt-0 md:pt-0">
-      <NotificationPrompt />
+    <div className={`w-full space-y-8 ${isAdmin ? "-mt-20 pt-4 md:mt-0 md:pt-0" : ""}`}>
+      {isAdmin && <NotificationPrompt />}
       {!reviewing && (
         <div className="flex items-center gap-1 overflow-x-auto -mx-1 px-1 border-b border-zinc-200 dark:border-zinc-800">
-          {(["flashcards", "hanzi", "hsk3", "browse", "stats", "text", "songs"] as const).map((t) => (
+          {(["flashcards", "hanzi", "hsk3", "browse", "stats", "text", "songs"] as const).filter((t) => isAdmin || t !== "songs").map((t) => (
             <Fragment key={t}>
               {t === "text" && <span aria-hidden className="shrink-0 h-4 w-px mx-2 bg-zinc-300 dark:bg-zinc-700" />}
               <button
@@ -725,14 +740,14 @@ export default function HanziDashboard({
 
       {tab === "hsk3" && (
         <div className="space-y-4">
-          <Hsk3Grid coverage={hsk3Coverage} isDark={isDark} onToggleKnown={handleToggleHsk3Known} />
+          <Hsk3Grid coverage={gridCoverage} isDark={isDark} onToggleKnown={handleToggleHsk3Known} />
         </div>
       )}
 
       {tab === "hanzi" && (
         <>
           <HanziTab cards={cards} hsk3Coverage={hsk3Coverage} stats={stats} isDark={isDark} />
-          <div className="flex items-center gap-3 text-xs text-zinc-500">
+          {isAdmin && <div className="flex items-center gap-3 text-xs text-zinc-500">
             <button
               onClick={() => refreshFromAnki()}
               disabled={loading}
@@ -741,7 +756,7 @@ export default function HanziDashboard({
               {loading ? "Syncing…" : synced ? "Synced" : "Sync from Anki"}
             </button>
             {error && <span className="text-red-500">{error}</span>}
-          </div>
+          </div>}
         </>
       )}
 

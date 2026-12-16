@@ -1689,7 +1689,7 @@ def send_notification(title: str, body: str):
     if not re.match(r"^(mailto|https):", vapid_subject):
         vapid_subject = f"mailto:{vapid_subject}"
 
-    subs = sb_select("push_subscriptions", "select=endpoint,p256dh,auth&app=eq.mandarin")
+    subs = sb_select("push_subscriptions", "select=endpoint,p256dh,auth&app=eq.mandarin&user_id=eq.1")
     for sub in subs:
         try:
             webpush(

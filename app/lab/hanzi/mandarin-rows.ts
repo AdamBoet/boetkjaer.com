@@ -1,5 +1,6 @@
 import { type HanziCard } from "./CharacterGrid";
-import { LEVELS, type Hsk3Coverage } from "./Hsk3Grid";
+import { type Hsk3Coverage } from "./Hsk3Grid";
+import { LEVELS } from "./hsk3-levels";
 import { type WordPhrase, type DueCard, toDueCard, isLearning, isNeverStudied } from "./FlashcardTab";
 import { cardDueDiff } from "./card-utils";
 

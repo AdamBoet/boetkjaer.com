@@ -1,4 +1,5 @@
 import { requirePage } from "@/lib/auth";
+import { canOpen } from "@/lib/pages";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import Link from "next/link";
 import { cardDueDiff } from "./hanzi/card-utils";
@@ -28,16 +29,16 @@ function formatInterval(minutes: number) {
 }
 
 export default async function Overview() {
-  await requirePage("overview");
+  const user = await requirePage("overview");
   const today = new Date();
   const monthStart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
   const twoWeeksAgo = new Date(today.getTime() - 14 * 86400_000).toISOString();
 
   const [mandarin, { data: economyTransactions }, { data: weights }, { data: habits }] = await Promise.all([
-    fetchMandarinData(),
-    supabaseAdmin.from("economy_transactions").select("type, amount, description").gte("occurred_on", monthStart),
-    supabaseAdmin.from("health_weight_entries").select("weight_kg, created_at").gte("created_at", twoWeeksAgo).order("created_at", { ascending: false }),
-    supabaseAdmin.from("habits").select("id, name, interval_minutes, active").order("created_at"),
+    canOpen(user, "mandarin") ? fetchMandarinData(user) : null,
+    supabaseAdmin.from("economy_transactions").select("type, amount, description").eq("user_id", user.id).gte("occurred_on", monthStart),
+    supabaseAdmin.from("health_weight_entries").select("weight_kg, created_at").eq("user_id", user.id).gte("created_at", twoWeeksAgo).order("created_at", { ascending: false }),
+    supabaseAdmin.from("habits").select("id, name, interval_minutes, active").eq("user_id", user.id).order("created_at"),
   ]);
 
   // Mandarin: same "due" as the Mandarin page's deck menu — review cards due
@@ -48,9 +49,9 @@ export default async function Overview() {
     const diff = cardDueDiff(c as HanziCard);
     return diff !== null && diff <= 0;
   };
-  const hsk3Known = Object.values(mandarin.hsk3Coverage.levels).flat().filter(w => w.known);
-  const dueToday = [...mandarin.cards, ...hsk3Known, ...mandarin.wordsPhrases].filter(c => isDue(c as Reviewable)).length;
-  const hanziKnown = mandarin.cards.filter(c => (c.reps ?? 0) > 0).length;
+  const hsk3Known = Object.values(mandarin?.hsk3Coverage.levels ?? {}).flat().filter(w => w.known);
+  const dueToday = [...(mandarin?.cards ?? []), ...hsk3Known, ...(mandarin?.wordsPhrases ?? [])].filter(c => isDue(c as Reviewable)).length;
+  const hanziKnown = (mandarin?.cards ?? []).filter(c => (c.reps ?? 0) > 0).length;
 
   // Same rules as the Economy page: Business and own-account transfers are
   // left out of earnings/spending; Business's leftover still counts in Net.
@@ -87,6 +88,7 @@ export default async function Overview() {
         <p className="mt-1 text-sm text-zinc-500">{year}</p>
       </div>
 
+      {canOpen(user, "mandarin") && (
       <Link href="/lab/hanzi" className={`group block ${card}`}>
         <CardHeader title="Mandarin" />
         <div className="grid grid-cols-2 divide-x divide-zinc-100 dark:divide-zinc-800">
@@ -102,8 +104,10 @@ export default async function Overview() {
           </div>
         </div>
       </Link>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {canOpen(user, "economy") && (
         <Link href="/lab/economy" className={`group block ${card}`}>
           <CardHeader title="Economy" />
           <p className="text-xs text-zinc-400 dark:text-zinc-500 mb-1 text-center">
@@ -123,7 +127,9 @@ export default async function Overview() {
             </div>
           </div>
         </Link>
+        )}
 
+        {canOpen(user, "weight") && (
         <Link href="/lab/weight" className={`group block ${card}`}>
           <CardHeader title="Weight" />
           {latestWeight ? (
@@ -148,7 +154,9 @@ export default async function Overview() {
             <p className="text-sm text-zinc-400 dark:text-zinc-500 text-center py-6">No weight logged in the last two weeks</p>
           )}
         </Link>
+        )}
 
+        {canOpen(user, "habits") && (
         <Link href="/lab/habits" className={`group block ${card} md:col-span-2`}>
           <CardHeader title="Habits" />
           {habitList.length === 0 ? (
@@ -167,6 +175,7 @@ export default async function Overview() {
             </div>
           )}
         </Link>
+        )}
       </div>
     </div>
   );

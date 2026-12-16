@@ -7,12 +7,12 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 // resumes the same order instead of re-interleaving the remaining cards.
 
 export async function GET(req: NextRequest) {
-  const { denied } = await authorize("mandarin");
+  const { user, denied } = await authorize("mandarin");
   if (denied) return denied;
   const day = req.nextUrl.searchParams.get("day");
   if (!day) return NextResponse.json({ error: "Missing day" }, { status: 400 });
 
-  const { data, error } = await supabaseAdmin.from("review_session_order").select("deck, card_ids").eq("day", day);
+  const { data, error } = await supabaseAdmin.from("user_session_order").select("deck, card_ids").match({ user_id: user.id, day });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const orders: Record<string, string[]> = {};
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { denied } = await authorize("mandarin");
+  const { user, denied } = await authorize("mandarin");
   if (denied) return denied;
   const { deck, day, card_ids } = await req.json();
   if (!deck || !day || !Array.isArray(card_ids)) {
@@ -29,8 +29,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { error } = await supabaseAdmin
-    .from("review_session_order")
-    .upsert({ deck, day, card_ids, updated_at: new Date().toISOString() }, { onConflict: "deck" });
+    .from("user_session_order")
+    .upsert({ user_id: user.id, deck, day, card_ids, updated_at: new Date().toISOString() }, { onConflict: "user_id,deck" });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   return NextResponse.json({ ok: true });

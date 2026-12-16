@@ -1,3 +1,4 @@
+import { ADMIN_USER_ID } from "@/lib/pages";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 // Fixed monthly items marked expected_until_bank (e.g. SU) are added on the
@@ -22,20 +23,22 @@ function matches(fixedAmount: number, bankAmount: number) {
   return Math.abs(bankAmount - fixedAmount) <= fixedAmount * MATCH_TOLERANCE;
 }
 
-export async function ensureMonthlyFixedTransactions() {
+export async function ensureMonthlyFixedTransactions(userId: number) {
   const occurredOn = firstOfMonthISO();
 
   const [{ data: items }, { data: existing }, { data: bank }] = await Promise.all([
-    supabaseAdmin.from("economy_recurring_items").select("*").eq("expected_until_bank", true),
+    supabaseAdmin.from("economy_recurring_items").select("*").eq("user_id", userId).eq("expected_until_bank", true),
     supabaseAdmin
       .from("economy_transactions")
       .select("recurring_item_id")
+      .eq("user_id", userId)
       .gte("occurred_on", occurredOn)
       .lt("occurred_on", nextMonthISO(occurredOn))
       .not("recurring_item_id", "is", null),
     supabaseAdmin
       .from("economy_transactions")
       .select("amount, type")
+      .eq("user_id", userId)
       .gte("occurred_on", occurredOn)
       .lt("occurred_on", nextMonthISO(occurredOn))
       .not("bank_account_id", "is", null),
@@ -55,6 +58,7 @@ export async function ensureMonthlyFixedTransactions() {
     .from("economy_transactions")
     .insert(
       missing.map(item => ({
+        user_id: userId,
         description: item.name,
         amount: item.amount,
         type: item.type,
@@ -68,9 +72,9 @@ export async function ensureMonthlyFixedTransactions() {
 }
 
 // After a bank sync: drop expected-payment placeholders whose real payment
-// has now been imported in the same month.
+// has now been imported in the same month. Only Adam has bank import.
 export async function removeMatchedPlaceholders() {
-  const { data: items } = await supabaseAdmin.from("economy_recurring_items").select("id").eq("expected_until_bank", true);
+  const { data: items } = await supabaseAdmin.from("economy_recurring_items").select("id").eq("user_id", ADMIN_USER_ID).eq("expected_until_bank", true);
   const ids = (items ?? []).map(i => i.id);
   if (!ids.length) return 0;
 
@@ -86,6 +90,7 @@ export async function removeMatchedPlaceholders() {
     const { data: bank } = await supabaseAdmin
       .from("economy_transactions")
       .select("amount")
+      .eq("user_id", ADMIN_USER_ID)
       .eq("type", p.type)
       .not("bank_account_id", "is", null)
       .gte("occurred_on", month)

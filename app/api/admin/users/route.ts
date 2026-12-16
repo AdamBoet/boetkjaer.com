@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorize } from "@/lib/auth";
-import { hashPassword } from "@/lib/lab-auth";
+import { encryptPassword, hashPassword } from "@/lib/lab-auth";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { PASSWORD_RULE, USER_COLUMNS, userError, validPages, validPassword } from "@/lib/users";
 
@@ -19,9 +19,13 @@ export async function POST(req: NextRequest) {
 
   const { data, error } = await supabaseAdmin
     .from("app_users")
-    .insert({ username, password_hash: await hashPassword(body.password), pages: body.pages })
+    .insert({ username, password_hash: await hashPassword(body.password), password_enc: encryptPassword(body.password), pages: body.pages })
     .select(USER_COLUMNS)
     .single();
   if (error) return NextResponse.json({ error: userError(error) }, { status: 400 });
+  // Their own copy of the weight reminder, off until they turn it on in Settings.
+  await supabaseAdmin
+    .from("daily_reminders")
+    .insert({ id: `weight-${data.id}`, user_id: data.id, title: "⚖︎ Remember to track your weight", url: "/lab/weight", at_time: "06:00", enabled: false });
   return NextResponse.json({ user: data });
 }

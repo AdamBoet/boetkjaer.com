@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { supabaseAdmin } from "./supabase-server";
 import { sendPushToAll } from "./push";
 import { eb, type EbTransaction } from "./enable-banking";
+import { ADMIN_USER_ID } from "./pages";
 import { removeMatchedPlaceholders } from "./economy";
 
 // Pulls booked transactions from the linked bank accounts into
@@ -130,6 +131,7 @@ export async function syncBankAccounts(onlyAccountId?: number): Promise<SyncResu
         }
 
         rows.push({
+          user_id: ADMIN_USER_ID,
           description: isTransfer ? TRANSFER : categoryFor(merchant) ?? UNCATEGORIZED,
           merchant,
           amount,

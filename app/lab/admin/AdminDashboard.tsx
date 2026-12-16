@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { LAB_PAGES, MANDARIN_FOR_USERS, type PageKey } from "@/lib/pages";
+import { LAB_PAGES, type PageKey } from "@/lib/pages";
 import type { ManagedUser } from "@/lib/users";
 
 const card = "rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-5";
@@ -23,17 +23,15 @@ function PagePicker({ pages, onChange, disabled }: { pages: PageKey[]; onChange:
   return (
     <div className="flex flex-wrap gap-x-5 gap-y-2">
       {LAB_PAGES.map(({ key, label }) => {
-        const unavailable = key === "mandarin" && !MANDARIN_FOR_USERS;
         return (
-          <label key={key} className={`flex items-center gap-2 text-sm ${unavailable ? "opacity-50" : ""}`}>
+          <label key={key} className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={pages.includes(key)}
-              disabled={disabled || unavailable}
+              disabled={disabled}
               onChange={(e) => onChange(e.target.checked ? [...pages, key] : pages.filter((p) => p !== key))}
             />
             {label}
-            {key !== "mandarin" && <span className="text-xs text-amber-600 dark:text-amber-500">your data</span>}
           </label>
         );
       })}
@@ -41,11 +39,22 @@ function PagePicker({ pages, onChange, disabled }: { pages: PageKey[]; onChange:
   );
 }
 
-function UserCard({ user, onChanged }: { user: ManagedUser; onChanged: (u: ManagedUser) => void }) {
-  const [password, setPassword] = useState("");
+const columns = "grid grid-cols-[1fr_2fr_auto] sm:grid-cols-[1fr_2fr_7rem_auto] items-center gap-4";
+
+function UserRow({ user, onChanged }: { user: ManagedUser; onChanged: (u: ManagedUser) => void }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
-  const isAdmin = user.role === "admin";
+
+  async function reveal() {
+    setMessage(null);
+    const res = await fetch(`/api/admin/users/${user.id}/password`, { cache: "no-store" }).catch(() => null);
+    const json = await res?.json().catch(() => null);
+    if (!res?.ok) setMessage({ text: json?.error ?? "Something went wrong", bad: true });
+    else if (json.password === null) setMessage({ text: "This login was made before passwords could be shown. It appears here after their next login." });
+    else setPassword(json.password);
+  }
 
   async function change(patch: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -53,62 +62,64 @@ function UserCard({ user, onChanged }: { user: ManagedUser; onChanged: (u: Manag
     try {
       onChanged(await send(`/api/admin/users/${user.id}`, "PATCH", patch));
       setMessage({ text: done });
-      return true;
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : "Something went wrong", bad: true });
-      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  const access = LAB_PAGES.filter((p) => user.pages.includes(p.key)).map((p) => p.label).join(", ");
+  const lastLogin = user.last_login_at
+    ? new Date(user.last_login_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Copenhagen" })
+    : "Never";
+
   return (
-    <div className={`${card} space-y-4`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className={user.disabled ? "opacity-50" : ""}>
-          <p className="font-medium">{user.username ?? "You"}</p>
-          <p className="text-xs text-zinc-500">
-            {isAdmin ? "Admin, sees everything" : user.disabled ? "Disabled, can't log in" : "User"}
-            {" · "}
-            {user.last_login_at
-              ? `last login ${new Date(user.last_login_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Copenhagen" })}`
-              : "never logged in"}
-          </p>
-        </div>
-        {!isAdmin && (
-          <button
-            className={button}
-            disabled={busy}
-            onClick={() => change({ disabled: !user.disabled }, user.disabled ? "Enabled again" : "Disabled and logged out. Their progress is kept.")}
-          >
-            {user.disabled ? "Enable" : "Disable"}
-          </button>
-        )}
-      </div>
-
-      {!isAdmin && <PagePicker pages={user.pages} disabled={busy} onChange={(pages) => change({ pages }, "Access saved")} />}
-
-      <form
-        className="flex gap-2 max-w-sm"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (await change({ password }, "New password saved. Other devices were logged out.")) setPassword("");
-        }}
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`${columns} w-full px-5 py-3 text-left text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors`}
       >
-        <input
-          className={input}
-          type="text"
-          autoComplete="off"
-          placeholder="New password"
-          aria-label={`New password for ${user.username ?? "you"}`}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-        <button className={`${button} shrink-0`} disabled={busy || !password}>
-          Set
-        </button>
-      </form>
-      {message && <p className={`text-xs ${message.bad ? "text-red-500" : "text-zinc-500"}`}>{message.text}</p>}
+        <span className={`truncate font-medium ${user.disabled ? "opacity-50" : ""}`}>{user.username}</span>
+        <span className="truncate text-zinc-500">{user.disabled ? "Disabled" : access || "None"}</span>
+        <span className="hidden sm:block text-zinc-500">{lastLogin}</span>
+        <svg
+          aria-hidden
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          className={`text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`}
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="space-y-4 px-5 pt-2 pb-5">
+          <PagePicker pages={user.pages} disabled={busy} onChange={(pages) => change({ pages }, "Access saved")} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button className={button} onClick={() => (password === null ? reveal() : setPassword(null))}>
+                {password === null ? "Reveal password" : "Hide password"}
+              </button>
+              {password !== null && <span className="font-mono text-sm break-all select-all">{password}</span>}
+            </div>
+            <button
+              className={button}
+              disabled={busy}
+              onClick={() => change({ disabled: !user.disabled }, user.disabled ? "They can log in again" : "Login blocked. Their progress is kept.")}
+            >
+              {user.disabled ? "Enable login" : "Disable login"}
+            </button>
+          </div>
+          {message && <p className={`text-xs ${message.bad ? "text-red-500" : "text-zinc-500"}`}>{message.text}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -117,9 +128,11 @@ export default function AdminDashboard({ initialUsers }: { initialUsers: Managed
   const [users, setUsers] = useState(initialUsers);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [pages, setPages] = useState<PageKey[]>(MANDARIN_FOR_USERS ? ["mandarin"] : []);
+  const [pages, setPages] = useState<PageKey[]>(["mandarin"]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const others = users.filter((u) => u.role !== "admin");
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -142,7 +155,7 @@ export default function AdminDashboard({ initialUsers }: { initialUsers: Managed
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Admin</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Logins and the pages they can open. Pages marked &quot;your data&quot; show your own numbers; others can look but not change them.
+          Logins and the pages they can open. Everyone has their own data on every page and starts empty.
         </p>
       </div>
 
@@ -153,7 +166,6 @@ export default function AdminDashboard({ initialUsers }: { initialUsers: Managed
           <input className={input} placeholder="Password" aria-label="Password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
         <PagePicker pages={pages} onChange={setPages} disabled={busy} />
-        {!MANDARIN_FOR_USERS && <p className="text-xs text-zinc-500">Mandarin can be turned on once each user has their own progress.</p>}
         <div className="flex items-center gap-3">
           <button className={primary} disabled={busy || !username.trim() || !password}>
             Create login
@@ -162,9 +174,19 @@ export default function AdminDashboard({ initialUsers }: { initialUsers: Managed
         </div>
       </form>
 
-      {users.map((u) => (
-        <UserCard key={u.id} user={u} onChanged={(next) => setUsers((all) => all.map((x) => (x.id === next.id ? next : x)))} />
-      ))}
+      {others.length > 0 && (
+        <div className={`${card} !p-0 overflow-hidden divide-y divide-zinc-100 dark:divide-zinc-800`}>
+          <div className={`${columns} px-5 py-2.5 text-xs font-medium text-zinc-500`}>
+            <span>User</span>
+            <span>Access</span>
+            <span className="hidden sm:block">Last login</span>
+            <span className="w-3.5" />
+          </div>
+          {others.map((u) => (
+            <UserRow key={u.id} user={u} onChanged={(next) => setUsers((all) => all.map((x) => (x.id === next.id ? next : x)))} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

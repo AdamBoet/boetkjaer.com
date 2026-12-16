@@ -4,11 +4,11 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 import { nextDue, parseInterval, parseName, parseQuiet } from "@/lib/habits";
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("habits");
   if (denied) return denied;
   const { id } = await params;
 
-  const { error } = await supabaseAdmin.from("habits").delete().eq("id", id);
+  const { error } = await supabaseAdmin.from("habits").delete().eq("id", id).eq("user_id", user.id);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -16,7 +16,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("habits");
   if (denied) return denied;
   const { id } = await params;
   const body = await req.json();
@@ -46,14 +46,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     rearm = interval.value;
   }
   if (body.active === true && rearm == null) {
-    const { data: current } = await supabaseAdmin.from("habits").select("interval_minutes").eq("id", id).maybeSingle();
+    const { data: current } = await supabaseAdmin.from("habits").select("interval_minutes").eq("id", id).eq("user_id", user.id).maybeSingle();
     if (current) rearm = current.interval_minutes;
   }
   if (rearm != null) update.next_due_at = nextDue(rearm);
 
   if (!Object.keys(update).length) return NextResponse.json({ error: "nothing to update" }, { status: 400 });
 
-  const { data, error } = await supabaseAdmin.from("habits").update(update).eq("id", id).select().maybeSingle();
+  const { data, error } = await supabaseAdmin.from("habits").update(update).eq("id", id).eq("user_id", user.id).select().maybeSingle();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!data) return NextResponse.json({ error: "This habit no longer exists" }, { status: 404 });

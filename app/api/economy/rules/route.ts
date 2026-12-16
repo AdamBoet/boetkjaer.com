@@ -7,7 +7,7 @@ import { UNCATEGORIZED } from "@/lib/bank-sync";
 // to existing uncategorised bank transactions whose merchant contains it
 // (same matching as lib/bank-sync.ts).
 export async function POST(req: NextRequest) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("admin");
   if (denied) return denied;
   const { merchant, category } = await req.json();
   if (typeof merchant !== "string" || !merchant.trim() || typeof category !== "string" || !category.trim()) {
@@ -20,6 +20,7 @@ export async function POST(req: NextRequest) {
   const { data: updated, error: updErr } = await supabaseAdmin
     .from("economy_transactions")
     .update({ description: category.trim() })
+    .eq("user_id", user.id)
     .ilike("merchant", `%${m.replace(/[%_\\]/g, c => `\\${c}`)}%`)
     .eq("description", UNCATEGORIZED)
     .not("bank_account_id", "is", null)

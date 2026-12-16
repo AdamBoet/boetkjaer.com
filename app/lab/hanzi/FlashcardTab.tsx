@@ -1,9 +1,12 @@
 "use client";
 
+import { useIsAdmin } from "@/app/components/UserContext";
+import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { type HanziCard } from "./CharacterGrid";
 import { cardDueDiff } from "./card-utils";
-import { type Hsk3Coverage, type Hsk3Word, LEVELS } from "./Hsk3Grid";
+import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
+import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
 import { TrackpadModeProvider, useTrackpadModeContext } from "./TrackpadModeContext";
 import { GridPrefProvider, useGridPref } from "./GridPrefContext";
@@ -1448,6 +1451,7 @@ function ReviewSession({
   const [pending, setPending] = useState(initialPending);
   const [revealed, setRevealed] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const isAdmin = useIsAdmin(); // cards are shared: only the admin edits them
   const [editOpen, setEditOpen] = useState(false);
   const lastActions = useRef<{ original: DueCard; graded: DueCard; reviewId: number }[]>([]);
   const current = queue[0];
@@ -1762,7 +1766,7 @@ function ReviewSession({
         undo.current();
         return;
       }
-      if (e.key.toLowerCase() === "e") { setEditOpen(true); return; }
+      if (e.key.toLowerCase() === "e") { if (isAdmin) setEditOpen(true); return; }
       if (e.key.toLowerCase() === "b") {
         if (current) onJumpToCard?.({ source: current.source, dbId: current.dbId });
         return;
@@ -2143,6 +2147,7 @@ export default function FlashcardTab({
   onReviewingChange?: (active: boolean) => void;
   onCardUpdated?: (source: DeckKey, dbId: number | string, patch: CardStatPatch) => void;
 }) {
+  const isAdmin = useIsAdmin();
   const [selectedDeck, setSelectedDeck] = useState<DeckKey | null>(null);
   // Anki-style intermediate screen (New/Learning/To Review + Study Now)
   // shown between picking a deck and actually entering review — distinct
@@ -2340,8 +2345,8 @@ export default function FlashcardTab({
       countDeck("hsk3", hsk3Known, mounted, newToday.hsk3),
       countDeck("random_words", randomWords, mounted, newToday.random_words),
       countDeck("idioms", idioms, mounted, newToday.idioms),
-    ],
-    [cards, hsk3Known, randomWords, idioms, mounted, newToday, settingsSynced]
+    ].filter((d) => decksFor(isAdmin).includes(d.key)),
+    [cards, hsk3Known, randomWords, idioms, mounted, newToday, settingsSynced, isAdmin]
   );
 
   const { queue, pending } = useMemo(() => {

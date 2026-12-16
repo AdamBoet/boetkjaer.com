@@ -40,13 +40,12 @@ type Auth = { user: SessionUser; denied?: undefined } | { user?: undefined; deni
 
 // For API routes. Use as:
 //   const { user, denied } = await authorize("mandarin"); if (denied) return denied;
-// Economy, Weight and Habits hold Adam's own data, so their routes ask for
-// "admin" on every change and the page key only for reading.
-export async function authorize(page: PageKey | "admin"): Promise<Auth> {
+// Every query on a user's data must also filter on user.id.
+export async function authorize(page: PageKey | "admin" | "any"): Promise<Auth> {
   const user = await currentUser();
   if (!user) {
     return { denied: NextResponse.json({ error: "You're logged out. Log in again; this change was not saved." }, { status: 401 }) };
   }
-  if (page === "admin" ? user.isAdmin : canOpen(user, page)) return { user };
+  if (page === "any" || (page === "admin" ? user.isAdmin : canOpen(user, page))) return { user };
   return { denied: NextResponse.json({ error: `This browser is logged in as "${user.username || "admin"}", who doesn't have access to this.` }, { status: 403 }) };
 }

@@ -1,39 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase-server";
-import { fetchReviewLogRows, type ReviewLogRow } from "@/lib/review-log";
-import { isCronRequest } from "@/lib/cron-auth";
 import { authorize } from "@/lib/auth";
-import { aggregateReviewLog } from "@/lib/stats-aggregate";
+import { isCronRequest } from "@/lib/cron-auth";
+import { recomputeStats } from "@/lib/stats";
+import { supabaseAdmin } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DECKS = ["all", "hanzi", "hsk3", "random_words", "idioms"] as const;
-
-// The background job: recomputes every deck filter's aggregate from the
-// full review_log in one pass and upserts the results into stats_cache.
-// Triggered by a Vercel Cron (GET) and by the Statistics tab's manual
-// "Refresh" button (POST) — same handler either way.
-async function recompute() {
-  const allRows = await fetchReviewLogRows();
-  const byDeck = new Map<string, ReviewLogRow[]>();
-  for (const deck of DECKS) byDeck.set(deck, deck === "all" ? allRows : allRows.filter((r) => r.source === deck));
-
-  const computedAt = new Date().toISOString();
-  const rows = DECKS.map((deck) => ({ deck, data: aggregateReviewLog(byDeck.get(deck)!), computed_at: computedAt }));
-
-  const { error } = await supabaseAdmin.from("stats_cache").upsert(rows, { onConflict: "deck" });
-  if (error) throw new Error(error.message);
-  return computedAt;
-}
-
+// The nightly Vercel cron (GET) recomputes everyone's statistics; the
+// Statistics tab (POST) only the logged-in user's.
 export async function POST(req: NextRequest) {
-  if (!isCronRequest(req)) {
-    const { denied } = await authorize("mandarin");
-    if (denied) return denied;
-  }
   try {
-    const computedAt = await recompute();
+    if (!isCronRequest(req)) {
+      const { user, denied } = await authorize("mandarin");
+      if (denied) return denied;
+      const { computedAt } = await recomputeStats(user.id);
+      return NextResponse.json({ ok: true, computedAt });
+    }
+    const { data: users, error } = await supabaseAdmin.from("app_users").select("id").eq("disabled", false).order("id");
+    if (error) throw new Error(error.message);
+    let computedAt = "";
+    for (const u of users) ({ computedAt } = await recomputeStats(u.id));
     return NextResponse.json({ ok: true, computedAt });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to recompute stats" }, { status: 500 });

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import CharacterGrid, { LegendSwatches, type HanziCard } from "./CharacterGrid";
 import FormulaInfo from "./FormulaInfo";
-import { MasteryCard, LEVELS, type Hsk3Coverage } from "./Hsk3Grid";
+import { MasteryCard, type Hsk3Coverage } from "./Hsk3Grid";
+import { LEVELS } from "./hsk3-levels";
 import { loadNewCards } from "./FlashcardTab";
 
 const DEFAULT_YEARLY_GOAL = 1500;

@@ -19,7 +19,7 @@ export const maxDuration = 60;
 // The cron fires at :00, :05, ..., so exactly one run lands in each
 // reminder's 5-minute window.
 async function sendDailyReminders(now: Date) {
-  const { data, error } = await supabaseAdmin.from("daily_reminders").select("id, title, url, at_time").eq("enabled", true);
+  const { data, error } = await supabaseAdmin.from("daily_reminders").select("id, title, url, at_time, user_id, app_users!inner(disabled)").eq("enabled", true).eq("app_users.disabled", false);
   if (error) throw new Error(error.message);
   const p = localParts(now);
   const t = p.h * 60 + p.mi;
@@ -28,7 +28,7 @@ async function sendDailyReminders(now: Date) {
     const [h, m] = r.at_time.split(":").map(Number);
     const at = h * 60 + m;
     if (t >= at && t < at + 5) {
-      await sendPushToAll(r.title, "", { url: r.url, app: "general" });
+      await sendPushToAll(r.title, "", { url: r.url, app: "general", userId: r.user_id });
       sent.push(r.id);
     }
   }
@@ -44,7 +44,8 @@ export async function POST(req: NextRequest) {
   const now = new Date();
   const { data, error } = await supabaseAdmin
     .from("habits")
-    .select("*")
+    .select("*, app_users!inner(disabled)")
+    .eq("app_users.disabled", false)
     .eq("active", true)
     .lte("next_due_at", now.toISOString());
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
     }
     // Advance first, so a push failure can't make the habit fire on every tick.
     await supabaseAdmin.from("habits").update({ next_due_at: nextDue(habit.interval_minutes, now) }).eq("id", habit.id);
-    await sendPushToAll(`⏰ ${habit.name}`, "", { url: "/lab/habits", app: "general" });
+    await sendPushToAll(`⏰ ${habit.name}`, "", { url: "/lab/habits", app: "general", userId: habit.user_id });
     results.push({ id: habit.id, action: "sent" });
   }
 

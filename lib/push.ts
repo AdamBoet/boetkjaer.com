@@ -1,4 +1,5 @@
 import webpush from "web-push";
+import { ADMIN_USER_ID } from "./pages";
 import { supabaseAdmin } from "./supabase-server";
 
 // Node-side mirror of send_notification() in mandarin-pipeline/daily_refresh.py —
@@ -9,11 +10,12 @@ export type PushApp = "general" | "mandarin";
 
 // Each iOS home-screen app has its own subscription, tagged with `app`
 // (see /api/push-subscribe). Pass `app` to reach only that app's devices.
+// Goes to one user's devices: Adam's unless `userId` says otherwise.
 // Returns how many subscriptions the push was delivered to.
 export async function sendPushToAll(
   title: string,
   body: string,
-  { url, app }: { url?: string; app?: PushApp } = {}
+  { url, app, userId = ADMIN_USER_ID }: { url?: string; app?: PushApp; userId?: number } = {}
 ): Promise<number> {
   const vapidPrivate = process.env.VAPID_PRIVATE_KEY;
   const vapidSubject = process.env.VAPID_SUBJECT;
@@ -24,7 +26,7 @@ export async function sendPushToAll(
   }
   webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
 
-  let query = supabaseAdmin.from("push_subscriptions").select("endpoint, p256dh, auth");
+  let query = supabaseAdmin.from("push_subscriptions").select("endpoint, p256dh, auth").eq("user_id", userId);
   if (app) query = query.eq("app", app);
   const { data: subs, error } = await query;
   if (error) throw new Error(error.message);

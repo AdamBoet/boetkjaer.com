@@ -1,5 +1,6 @@
 "use client";
 
+import { useIsAdmin } from "@/app/components/UserContext";
 import { useState, useEffect, useRef, type FormEvent } from "react";
 import { type Transaction, type RecurringItem, type Category, type EntryType } from "./types";
 import BankPanel from "./BankPanel";
@@ -201,6 +202,7 @@ export default function EconomyDashboard({
   initialRecurring: RecurringItem[];
   initialCategories: Category[];
 }) {
+  const isAdmin = useIsAdmin(); // the bank connection is Adam's
   const [transactions, setTransactions] = useState(initialTransactions);
   const [recurring, setRecurring] = useState(initialRecurring);
   const [categories, setCategories] = useState(initialCategories);
@@ -704,7 +706,7 @@ export default function EconomyDashboard({
         </div>
       </section>
 
-      <BankPanel />
+      {isAdmin && <BankPanel />}
 
       {settingsOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

@@ -11,14 +11,14 @@ export default async function EconomyPage() {
   // Only fixed items marked "expected until the bank payment arrives" (e.g.
   // SU) create a placeholder transaction; see lib/economy.ts.
   const [, { data: recurringItems }, { data: categories }] = await Promise.all([
-    user.isAdmin ? ensureMonthlyFixedTransactions() : null,
-    supabaseAdmin.from("economy_recurring_items").select("*").order("created_at", { ascending: true }),
-    supabaseAdmin.from("economy_categories").select("*").order("name", { ascending: true }),
+    ensureMonthlyFixedTransactions(user.id),
+    supabaseAdmin.from("economy_recurring_items").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
+    supabaseAdmin.from("economy_categories").select("*").eq("user_id", user.id).order("name", { ascending: true }),
   ]);
 
   const { data: transactions } = await supabaseAdmin
     .from("economy_transactions")
-    .select("*")
+    .select("*").eq("user_id", user.id)
     .order("occurred_on", { ascending: false })
     .order("id", { ascending: false });
 

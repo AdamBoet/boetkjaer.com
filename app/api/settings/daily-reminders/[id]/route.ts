@@ -6,7 +6,7 @@ const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 // Turn a fixed-time daily reminder (e.g. 'weight') on/off or move it.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { denied } = await authorize("admin");
+  const { user, denied } = await authorize("any");
   if (denied) return denied;
   const { id } = await params;
   const { enabled, at_time } = await req.json();
@@ -24,7 +24,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { data, error } = await supabaseAdmin
     .from("daily_reminders")
     .update(update)
-    .eq("id", id)
+    .eq("id", id).eq("user_id", user.id)
     .select("id, title, url, at_time, enabled")
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

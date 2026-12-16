@@ -10,9 +10,9 @@ export const LAB_PAGES = [
 export type PageKey = (typeof LAB_PAGES)[number]["key"];
 export const isPageKey = (k: unknown): k is PageKey => LAB_PAGES.some((p) => p.key === k);
 
-// Off until every user has their own progress: before that, anyone let into
-// Mandarin would grade Adam's cards.
-export const MANDARIN_FOR_USERS = false;
+// Adam. Owns everything from before there were users, and what the nightly
+// pipeline and the bank import write.
+export const ADMIN_USER_ID = 1;
 
 export interface SessionUser {
   id: number;
@@ -22,9 +22,7 @@ export interface SessionUser {
 }
 
 export function canOpen(user: SessionUser, page: PageKey) {
-  if (user.isAdmin) return true;
-  if (page === "mandarin" && !MANDARIN_FOR_USERS) return false;
-  return user.pages.includes(page);
+  return user.isAdmin || user.pages.includes(page);
 }
 
 export function menuFor(user: SessionUser) {
