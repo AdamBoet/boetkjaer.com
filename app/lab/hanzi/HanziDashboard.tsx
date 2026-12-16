@@ -272,7 +272,7 @@ export default function HanziDashboard({
     const deck = localStorage.getItem("ankiDeck") ?? "Mandarin::汉字 writing";
     setAnkiUrl(url);
     setDeckName(deck);
-    refreshFromAnki(url, deck, true);
+    // No automatic Anki sync: it re-saves whole card rows, progress included.
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -346,7 +346,7 @@ export default function HanziDashboard({
     }
   }
 
-  async function refreshFromAnki(urlOverride?: string, deckOverride?: string, auto = false) {
+  async function refreshFromAnki(urlOverride?: string, deckOverride?: string) {
     const effectiveUrl = urlOverride ?? ankiUrl;
     const effectiveDeck = deckOverride ?? deckName;
     setLoading(true);
@@ -650,15 +650,9 @@ export default function HanziDashboard({
       setSynced(true);
       setTimeout(() => setSynced(false), 3000);
     } catch (e) {
-      if (!auto) {
-        setError(
-          e instanceof Error
-            ? e.message.includes("fetch")
-              ? "Could not reach Anki"
-              : e.message
-            : "Unknown error"
-        );
-      }
+      setError(
+        e instanceof Error ? (e.message.includes("fetch") ? "Could not reach Anki" : e.message) : "Unknown error"
+      );
     } finally {
       setLoading(false);
     }
@@ -735,7 +729,21 @@ export default function HanziDashboard({
         </div>
       )}
 
-      {tab === "hanzi" && <HanziTab cards={cards} hsk3Coverage={hsk3Coverage} stats={stats} isDark={isDark} />}
+      {tab === "hanzi" && (
+        <>
+          <HanziTab cards={cards} hsk3Coverage={hsk3Coverage} stats={stats} isDark={isDark} />
+          <div className="flex items-center gap-3 text-xs text-zinc-500">
+            <button
+              onClick={() => refreshFromAnki()}
+              disabled={loading}
+              className="rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
+            >
+              {loading ? "Syncing…" : synced ? "Synced" : "Sync from Anki"}
+            </button>
+            {error && <span className="text-red-500">{error}</span>}
+          </div>
+        </>
+      )}
 
       {tab === "browse" && (
         <BrowseTab

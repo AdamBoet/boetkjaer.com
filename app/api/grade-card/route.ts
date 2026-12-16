@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isCardSource, splitUpdates } from "@/lib/card-fields";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const TABLES = {
@@ -10,10 +11,15 @@ const TABLES = {
 
 export async function POST(req: NextRequest) {
   const { source, id, updates } = await req.json();
-  const config = TABLES[source as keyof typeof TABLES];
-  if (!config) return NextResponse.json({ error: `Unknown source "${source}"` }, { status: 400 });
+  if (!isCardSource(source)) return NextResponse.json({ error: `Unknown source "${source}"` }, { status: 400 });
+  if (id == null || !updates || typeof updates !== "object") {
+    return NextResponse.json({ error: "id and updates are required" }, { status: 400 });
+  }
+  const { progress, content, unknown } = splitUpdates(source, updates);
+  if (unknown.length) return NextResponse.json({ error: `Can't update: ${unknown.join(", ")}` }, { status: 400 });
 
-  const { error } = await supabaseAdmin.from(config.table).update(updates).eq(config.pk, id);
+  const config = TABLES[source];
+  const { error } = await supabaseAdmin.from(config.table).update({ ...progress, ...content }).eq(config.pk, id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   return NextResponse.json({ ok: true });

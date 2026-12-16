@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-server";
+import { isCronRequest, unauthorized } from "@/lib/cron-auth";
 import { sendPushToAll } from "@/lib/push";
 import { dispatchNightlyIfNeeded, tonightWindowStart } from "@/lib/pipeline-dispatch";
 
@@ -71,7 +72,8 @@ async function checkHeartbeat() {
   return "ok";
 }
 
-export async function POST() {
+export async function POST(req: NextRequest) {
+  if (!isCronRequest(req)) return unauthorized();
   try {
     const result = await checkHeartbeat();
     return NextResponse.json({ ok: true, result });

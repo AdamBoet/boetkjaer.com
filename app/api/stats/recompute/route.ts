@@ -1,6 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { fetchReviewLogRows, type ReviewLogRow } from "@/lib/review-log";
+import { isCronRequest, unauthorized } from "@/lib/cron-auth";
+import { LAB_SESSION_COOKIE, verifySessionToken } from "@/lib/lab-auth";
 import { aggregateReviewLog } from "@/lib/stats-aggregate";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +27,8 @@ async function recompute() {
   return computedAt;
 }
 
-export async function POST() {
+export async function POST(req: NextRequest) {
+  if (!isCronRequest(req) && !verifySessionToken(req.cookies.get(LAB_SESSION_COOKIE)?.value)) return unauthorized();
   try {
     const computedAt = await recompute();
     return NextResponse.json({ ok: true, computedAt });
