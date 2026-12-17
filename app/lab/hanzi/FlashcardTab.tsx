@@ -1006,11 +1006,15 @@ export function HotkeysPanel({ source, children }: { source?: DeckKey; children?
   );
 }
 
-// A single shared <audio> element for all playback (manual button clicks and
-// the reveal autoplay chain) — starting any new clip always takes over this
-// same element, so a fresh play always cuts off whatever was already
-// playing instead of overlapping it.
-let sharedAudio: HTMLAudioElement | null = null;
+// Playback goes through the Web Audio API with clips fetched and decoded
+// ahead of time (preloadAudio), not an <audio> element whose src is swapped
+// per clip. Swapping src made every play re-open and re-decode the file —
+// the beat of lag before the voice — and a cold output path tends to clip
+// the first syllable. A decoded AudioBuffer starts instantly, and the
+// AudioContext stays running between cards so the output stays warm.
+// Only one clip plays at a time: starting a new one stops the old one.
+// If Web Audio isn't available, or a clip fails to fetch/decode (e.g. a
+// CORS hiccup), it falls back to a plain <audio> element.
 
 const AUDIO_MUTED_KEY = "hanziAudioMuted";
 const AUDIO_VOLUME_KEY = "hanziAudioVolume";
@@ -1020,18 +1024,140 @@ function readAudioVolume(): number {
   return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 1;
 }
 
+function currentGainValue(): number {
+  return localStorage.getItem(AUDIO_MUTED_KEY) === "1" ? 0 : readAudioVolume();
+}
+
+let audioCtx: AudioContext | null = null;
+let gainNode: GainNode | null = null;
+let currentSource: AudioBufferSourceNode | null = null;
+let fallbackAudio: HTMLAudioElement | null = null;
+// Bumped on every play/stop, so a clip that finishes decoding after the
+// user has moved on doesn't start playing over the next card.
+let playToken = 0;
+
+// Decoded clips keyed by URL, oldest first. Capped so a long session doesn't
+// keep every clip it ever touched in memory.
+const bufferCache = new Map<string, Promise<AudioBuffer>>();
+const BUFFER_CACHE_LIMIT = 40;
+
+function getAudioCtx(): AudioContext | null {
+  if (audioCtx) return audioCtx;
+  if (typeof window === "undefined") return null;
+  const Ctor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  // iOS mutes Web Audio when the ringer switch is on silent, unlike <audio>.
+  // "playback" makes it behave like the old element did (Safari 16.4+).
+  const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (session) {
+    try {
+      session.type = "playback";
+    } catch {}
+  }
+  audioCtx = new Ctor();
+  gainNode = audioCtx.createGain();
+  gainNode.gain.value = currentGainValue();
+  gainNode.connect(audioCtx.destination);
+  return audioCtx;
+}
+
+function setAudioGain() {
+  const value = currentGainValue();
+  if (gainNode) gainNode.gain.value = value;
+  if (fallbackAudio) fallbackAudio.volume = value;
+}
+
+// Starts fetching + decoding a clip so a later playAudio(url) is instant.
+// Safe to call repeatedly — each URL is only fetched once while cached.
+export function preloadAudio(url: string): Promise<AudioBuffer> | null {
+  const ctx = getAudioCtx();
+  if (!ctx || !url) return null;
+  const cached = bufferCache.get(url);
+  if (cached) {
+    // Move to the newest end so it survives eviction.
+    bufferCache.delete(url);
+    bufferCache.set(url, cached);
+    return cached;
+  }
+  const promise = fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error(`audio ${res.status}`);
+      return res.arrayBuffer();
+    })
+    .then((data) => ctx.decodeAudioData(data));
+  // A failed fetch shouldn't stay cached forever — drop it so a later
+  // preload/play can retry.
+  promise.catch(() => {
+    if (bufferCache.get(url) === promise) bufferCache.delete(url);
+  });
+  bufferCache.set(url, promise);
+  while (bufferCache.size > BUFFER_CACHE_LIMIT) {
+    const oldest = bufferCache.keys().next().value as string;
+    bufferCache.delete(oldest);
+  }
+  return promise;
+}
+
+function stopAudio() {
+  playToken++;
+  if (currentSource) {
+    currentSource.onended = null;
+    try {
+      currentSource.stop();
+    } catch {}
+    currentSource.disconnect();
+    currentSource = null;
+  }
+  if (fallbackAudio) {
+    fallbackAudio.onended = null;
+    fallbackAudio.pause();
+  }
+}
+
+function playWithElement(src: string, onEnded?: () => void) {
+  if (!fallbackAudio) fallbackAudio = new Audio();
+  fallbackAudio.volume = currentGainValue();
+  fallbackAudio.onended = onEnded ?? null;
+  fallbackAudio.src = src;
+  fallbackAudio.currentTime = 0;
+  fallbackAudio.play().catch(() => {});
+}
+
 function playAudio(src: string, onEnded?: () => void) {
-  if (!sharedAudio) sharedAudio = new Audio();
-  // Read the mute/volume preferences fresh on every play rather than
-  // trusting whatever the element already has — keeps this correct
-  // regardless of mount order relative to the audio control's own effect.
-  sharedAudio.muted = localStorage.getItem(AUDIO_MUTED_KEY) === "1";
-  sharedAudio.volume = readAudioVolume();
-  sharedAudio.pause();
-  sharedAudio.onended = onEnded ?? null;
-  sharedAudio.src = src;
-  sharedAudio.currentTime = 0;
-  sharedAudio.play().catch(() => {});
+  stopAudio();
+  const token = playToken;
+  const ctx = getAudioCtx();
+  const pending = ctx ? preloadAudio(src) : null;
+  if (!ctx || !gainNode || !pending) {
+    playWithElement(src, onEnded);
+    return;
+  }
+  // Resume inside the user gesture (flip / button / key) — browsers keep a
+  // new AudioContext suspended until one happens.
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+  // Read the mute/volume preferences fresh on every play, so this stays
+  // correct regardless of mount order relative to the audio control.
+  gainNode.gain.value = currentGainValue();
+  pending.then(
+    (buffer) => {
+      if (token !== playToken) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(gainNode!);
+      source.onended = () => {
+        if (currentSource === source) currentSource = null;
+        source.disconnect();
+        onEnded?.();
+      };
+      currentSource = source;
+      source.start();
+    },
+    () => {
+      if (token === playToken) playWithElement(src, onEnded);
+    },
+  );
 }
 
 function AudioControl() {
@@ -1046,16 +1172,16 @@ function AudioControl() {
   function setMuted(next: boolean) {
     setMutedState(next);
     localStorage.setItem(AUDIO_MUTED_KEY, next ? "1" : "0");
-    if (sharedAudio) sharedAudio.muted = next;
+    setAudioGain();
   }
 
   function handleVolumeChange(e: React.ChangeEvent<HTMLInputElement>) {
     const next = Number(e.target.value) / 100;
     setVolumeState(next);
     localStorage.setItem(AUDIO_VOLUME_KEY, String(next));
-    if (sharedAudio) sharedAudio.volume = next;
     // Dragging the slider up implies wanting sound back.
     if (next > 0 && muted) setMuted(false);
+    else setAudioGain();
   }
 
   const silent = muted || volume === 0;
@@ -1560,15 +1686,12 @@ function ReviewSession({
         fetchWordSegments(text);
       }
     }
+    // Audio includes the current card (index 0) so it's decoded while the
+    // front is still showing; preloadAudio dedupes, so no Set needed.
+    for (const card of queue.slice(0, 4)) {
+      for (const url of revealAudioUrls(card)) preloadAudio(url);
+    }
     for (const card of queue.slice(1, 4)) {
-      for (const url of revealAudioUrls(card)) {
-        if (!url || prefetchedUrls.has(url)) continue;
-        prefetchedUrls.add(url);
-        const audio = new Audio();
-        audio.preload = "auto";
-        audio.src = url;
-        audio.load();
-      }
       if (card.pictureUrl && !prefetchedUrls.has(card.pictureUrl)) {
         prefetchedUrls.add(card.pictureUrl);
         const img = new Image();
@@ -1584,12 +1707,7 @@ function ReviewSession({
     const urls = revealAudioUrls(current);
     if (urls.length > 0) playAudioSequence(urls);
 
-    return () => {
-      if (sharedAudio) {
-        sharedAudio.pause();
-        sharedAudio.onended = null;
-      }
-    };
+    return () => stopAudio();
     // Only fire when the card is actually turned, not on every re-render
     // while it stays revealed (e.g. after an undo restores the same card).
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2403,14 +2521,7 @@ export default function FlashcardTab({
       const { queue: q, pending: p } = buildQueue(items, loadMaxReviews(key), newCardAllowance(key, 0));
       const first = q[0] ?? p[0]?.card;
       if (!first) continue;
-      for (const url of revealAudioUrls(first)) {
-        if (menuPrefetchedUrls.has(url)) continue;
-        menuPrefetchedUrls.add(url);
-        const audio = new Audio();
-        audio.preload = "auto";
-        audio.src = url;
-        audio.load();
-      }
+      for (const url of revealAudioUrls(first)) preloadAudio(url);
       if (first.pictureUrl && !menuPrefetchedUrls.has(first.pictureUrl)) {
         menuPrefetchedUrls.add(first.pictureUrl);
         const img = new Image();
