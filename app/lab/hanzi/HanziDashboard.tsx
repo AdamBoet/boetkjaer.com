@@ -688,7 +688,7 @@ export default function HanziDashboard({
     <div className={`w-full space-y-8 ${isAdmin ? "-mt-20 pt-4 md:mt-0 md:pt-0" : ""}`}>
       {isAdmin && <NotificationPrompt />}
       {!reviewing && (
-        <div className="flex items-center gap-1 overflow-x-auto -mx-1 px-1 border-b border-zinc-200 dark:border-zinc-800">
+        <div className="flex items-center gap-1 overflow-x-auto overflow-y-hidden -mx-1 px-1 border-b border-zinc-200 dark:border-zinc-800">
           {(["flashcards", "hanzi", "hsk3", "browse", "stats", "text", "songs"] as const).filter((t) => isAdmin || t !== "songs").map((t) => (
             <Fragment key={t}>
               {t === "text" && <span aria-hidden className="shrink-0 h-4 w-px mx-2 bg-zinc-300 dark:bg-zinc-700" />}
