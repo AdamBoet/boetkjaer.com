@@ -443,43 +443,38 @@ function pinyinFrontHeadline(sub: string, back: string): string {
   return `${sub} ${back.slice(parenIdx)}`;
 }
 
-// New cards go into the day's fixed order the same way due cards do: by
-// their fixedPosition slot for today (see below). A new card therefore lands
-// at the same spot on its first load and every reload that day; like every
-// other card, it gets a fresh slot the next day. Each new card is
-// put in front of the first card in `list` whose slot comes after its own.
-// The one exception: the last few cards of the session never hold a new
-// card, which is moved to just before them instead. Otherwise a new card
-// could be literally the final card, graded once with nothing after it to
-// reinforce it. Fully deterministic, so the result is still the same on
-// every load.
-function insertByPosition(list: DueCard[], newOnes: DueCard[]): DueCard[] {
+// Spreads new cards evenly through `list`: 5 new among 180 reviews come up
+// after every 30th review. Random slots used to bunch them up (4 of 5 in the
+// first quarter of a session). Which new card takes which spot follows
+// fixedPosition, so it's fully deterministic: the same on every load that day.
+// The last few cards of the session never hold a new card, so one can't be
+// the final card, graded once with nothing after it to reinforce it.
+function spreadEvenly(list: DueCard[], newOnes: DueCard[]): DueCard[] {
   if (newOnes.length === 0) return list;
-  const out = [...list];
-  for (const card of [...newOnes].sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id))) {
-    const slot = fixedPosition(card.id);
-    const at = out.findIndex((c) => fixedPosition(c.id) > slot);
-    out.splice(at === -1 ? out.length : at, 0, card);
-  }
-  // The last `tail` review cards go to the very end, so any new card that
-  // sat among them ends up just before them instead.
-  const reviews = out.filter((c) => !c.isNew);
-  const tail = new Set(reviews.slice(reviews.length - Math.min(3, Math.floor(reviews.length / 2))));
-  return [...out.filter((c) => !tail.has(c)), ...out.filter((c) => tail.has(c))];
+  const sorted = [...newOnes].sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id));
+  const lastSpot = list.length - Math.min(3, Math.floor(list.length / 2));
+  const out: DueCard[] = [];
+  let taken = 0;
+  sorted.forEach((card, i) => {
+    const at = Math.min(lastSpot, Math.round(((i + 1) * list.length) / (sorted.length + 1)));
+    out.push(...list.slice(taken, at), card);
+    taken = at;
+  });
+  return [...out, ...list.slice(taken)];
 }
 
 // The first queue of the day is saved (see /api/session-order) and every
 // later rebuild that day keeps those cards in the saved order, so leaving
 // mid-session and coming back resumes exactly where it was: graded cards
 // are simply gone. Anything not in the saved order is merged in: a card that
-// became due since goes up front, an extra new card into its fixed slot.
+// became due since goes up front, extra new cards are spread through the rest.
 function applySavedOrder(queue: DueCard[], savedIds: string[]): DueCard[] {
   const rank = new Map(savedIds.map((id, i) => [id, i]));
   const saved = queue.filter((c) => rank.has(c.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   const unsaved = queue.filter((c) => !rank.has(c.id));
   return [
     ...unsaved.filter((c) => !c.isNew),
-    ...insertByPosition(saved, unsaved.filter((c) => c.isNew)),
+    ...spreadEvenly(saved, unsaved.filter((c) => c.isNew)),
   ];
 }
 
@@ -509,8 +504,8 @@ function fixedPosition(id: string): number {
 }
 
 // Which new cards come today still follows fetch order (rank/frequency for
-// hanzi, which is intentional); where they and the due cards sit in the
-// session is their fixedPosition slot (see insertByPosition). Each list is
+// hanzi, which is intentional); due cards sit in their fixedPosition order,
+// with the new ones spread evenly between them (see spreadEvenly). Each list is
 // capped at `maxReviews`/`newCardsLimit` first. Fully deterministic, so
 // re-entering the same deck without grading anything gives the same session
 // back.
@@ -554,10 +549,10 @@ function buildQueue(
   const reviews = [...learning, ...due].slice(0, maxReviews);
   const ready = reviews.slice(0, learning.length);
   return {
-    // Learning cards first (by when they're due), then due and new cards
-    // together in the deck's fixed order. Mixing new cards in, rather than
+    // Learning cards first (by when they're due), then due cards
+    // in the day's fixed order with new cards spread between them. Mixing new cards in, rather than
     // appending them after a large due backlog, means they actually come up.
-    queue: [...ready, ...insertByPosition(reviews.slice(learning.length), newOnes.slice(0, newCardsLimit))],
+    queue: [...ready, ...spreadEvenly(reviews.slice(learning.length), newOnes.slice(0, newCardsLimit))],
     pending,
   };
 }
