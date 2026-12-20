@@ -1048,14 +1048,13 @@ function getAudioCtx(): AudioContext | null {
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
-  // Only reached from an audible play: on iOS a "playback" session takes over
-  // the phone's audio and pauses other apps' music.
-  // iOS mutes Web Audio when the ringer switch is on silent, unlike <audio>.
-  // "playback" makes it behave like the old element did (Safari 16.4+).
+  // "ambient" lets clips mix with music from other apps on iOS (Safari
+  // 16.4+) instead of pausing it. The trade-off: clips are silent when the
+  // ringer switch is on silent. "playback" would be the reverse.
   const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
   if (session) {
     try {
-      session.type = "playback";
+      session.type = "ambient";
     } catch {}
   }
   audioCtx = new Ctor();
