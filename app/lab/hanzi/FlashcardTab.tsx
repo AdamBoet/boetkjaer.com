@@ -1013,6 +1013,27 @@ export function HotkeysPanel({ source, children }: { source?: DeckKey; children?
 
 const AUDIO_MUTED_KEY = "hanziAudioMuted";
 const AUDIO_VOLUME_KEY = "hanziAudioVolume";
+const AUDIO_MIX_KEY = "hanziAudioMixWithMusic";
+
+// iOS (Safari 16.4+) makes a web app choose: "playback" is heard with the
+// ringer switch on silent but pauses other apps' music, "ambient" plays over
+// music but goes quiet on silent. The page can't see the switch or whether
+// music is playing, so it's the user's toggle (MusicMixToggleButton).
+function getAudioSession(): { type: string } | undefined {
+  return (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+}
+
+function readMixWithMusic(): boolean {
+  return localStorage.getItem(AUDIO_MIX_KEY) === "1";
+}
+
+function applyAudioSessionType() {
+  const session = getAudioSession();
+  if (!session) return;
+  try {
+    session.type = readMixWithMusic() ? "ambient" : "playback";
+  } catch {}
+}
 
 function readAudioVolume(): number {
   const raw = parseFloat(localStorage.getItem(AUDIO_VOLUME_KEY) ?? "1");
@@ -1043,15 +1064,7 @@ function getAudioCtx(): AudioContext | null {
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
-  // "ambient" lets clips mix with music from other apps on iOS (Safari
-  // 16.4+) instead of pausing it. The trade-off: clips are silent when the
-  // ringer switch is on silent. "playback" would be the reverse.
-  const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-  if (session) {
-    try {
-      session.type = "ambient";
-    } catch {}
-  }
+  applyAudioSessionType();
   audioCtx = new Ctor();
   gainNode = audioCtx.createGain();
   gainNode.gain.value = currentGainValue();
@@ -1192,6 +1205,44 @@ function playAudio(src: string, onEnded?: () => void) {
     () => {
       if (token === playToken) playWithElement(src, onEnded);
     },
+  );
+}
+
+// Only shown where the browser has the setting and a touch screen (iPhone and
+// iPad); elsewhere sounds always mix with music anyway.
+function MusicMixToggleButton() {
+  const [supported, setSupported] = useState(false);
+  const [on, setOn] = useState(false);
+
+  useEffect(() => {
+    setSupported(!!getAudioSession() && navigator.maxTouchPoints > 1);
+    setOn(readMixWithMusic());
+  }, []);
+
+  if (!supported) return null;
+  return (
+    <button
+      onClick={() => {
+        const next = !on;
+        setOn(next);
+        localStorage.setItem(AUDIO_MIX_KEY, next ? "1" : "0");
+        applyAudioSessionType();
+      }}
+      aria-pressed={on}
+      aria-label="Play over music"
+      title="Play over music (off: plays on silent)"
+      className={`inline-flex items-center h-4 leading-none transition-colors ${
+        on
+          ? "text-blue-500 dark:text-blue-400 [filter:drop-shadow(0_0_6px_rgba(59,130,246,0.85))]"
+          : "text-zinc-400 dark:text-zinc-500"
+      }`}
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+        <path d="M7.5 15V4.5l9-2V13" />
+        <circle cx="5.25" cy="15" r="2.25" />
+        <circle cx="14.25" cy="13" r="2.25" />
+      </svg>
+    </button>
   );
 }
 
@@ -2015,6 +2066,7 @@ function ReviewSession({
             )}
             {current.source === "hanzi" && <GridToggleButton />}
             <TimerToggleButton on={timerOn} onToggle={toggleTimer} />
+            <MusicMixToggleButton />
             <AudioControl />
             <div className="hidden md:block">
               <HotkeysPanel source={current.source} />
