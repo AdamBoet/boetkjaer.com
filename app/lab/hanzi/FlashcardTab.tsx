@@ -50,7 +50,6 @@ export const DECK_LABELS: Record<DeckKey, string> = {
 
 const DEFAULT_MAX_REVIEWS = 9999;
 const DEFAULT_NEW_CARDS = 5;
-const NEW_TODAY_CACHE_KEY = "hanziNewTodayCache";
 
 function maxReviewsKey(deck: DeckKey) {
   return `flashcard_max_reviews_${deck}`;
@@ -352,7 +351,8 @@ interface DeckCounts {
   // that isn't known during SSR/the hydration render, and guessing with a
   // hard-coded default was itself the bug: it visibly flashed whenever a
   // user's real setting differed from that default. No number at all for
-  // one frame reads as "still loading," not as a wrong answer.
+  // one frame reads as "still loading," not as a wrong answer. newCount also
+  // waits for today's already-introduced count (see newTodayKnown).
   newCount: number | null;
   learnCount: number;
   dueCount: number | null;
@@ -574,7 +574,7 @@ function newCardAllowance(key: DeckKey, introducedToday: number): number {
 // Counts shown in the deck menu — computed from our own data, not Anki.
 // New/Due are capped by the same session settings the review queue itself
 // uses, so the numbers shown are exactly what pressing into the deck yields.
-function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroducedToday: number): DeckCounts {
+function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroducedToday: number | null): DeckCounts {
   let newCount = 0, learnCount = 0, dueCount = 0;
   for (const item of items) {
     const diff = dueDiffFrom(item);
@@ -591,7 +591,7 @@ function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroduc
   // distinct new cards have already been introduced today (see the
   // newIntroducedToday computation below) so the number actually counts
   // down over the course of a day instead of always showing the raw cap.
-  const cap = mounted ? newCardAllowance(key, newIntroducedToday) : null;
+  const cap = mounted && newIntroducedToday != null ? newCardAllowance(key, newIntroducedToday) : null;
   return {
     key,
     label: DECK_LABELS[key],
@@ -697,15 +697,15 @@ function DeckMenu({
   const [expanded, setExpanded] = useState(true);
   const [, forceRerender] = useState(0);
 
-  // Every deck's newCount/dueCount go null (or not) together — they're all
-  // gated by the same `mounted` flag in countDeck — so any one deck being
-  // null means the aggregate row should stay blank too, not add up to a
-  // premature 0.
-  const countsReady = decks.every((d) => d.newCount != null && d.dueCount != null);
+  // A count that isn't known yet for some deck stays blank in the aggregate
+  // row too, instead of adding up to a premature 0. New and Due are checked
+  // separately: Due is known right away, New only after a fetch.
+  const newReady = decks.every((d) => d.newCount != null);
+  const dueReady = decks.every((d) => d.dueCount != null);
   const totals = {
-    newCount: countsReady ? decks.reduce((s, d) => s + (d.newCount ?? 0), 0) : null,
+    newCount: newReady ? decks.reduce((s, d) => s + (d.newCount ?? 0), 0) : null,
     learnCount: decks.reduce((s, d) => s + d.learnCount, 0),
-    dueCount: countsReady ? decks.reduce((s, d) => s + (d.dueCount ?? 0), 0) : null,
+    dueCount: dueReady ? decks.reduce((s, d) => s + (d.dueCount ?? 0), 0) : null,
   };
 
   return (
@@ -2404,27 +2404,31 @@ export default function FlashcardTab({
   // after a reload/re-entry later the same day, not just within the one
   // continuous session it first appeared in.
   const [newTodayIds, setNewTodayIds] = useState<Set<string>>(new Set());
-  // The fetch below needs a network round trip, so on every page load the
-  // deck menu would briefly show 0 for "introduced today" (understating the
-  // remaining New count) before flipping to the real value a moment later —
-  // a visible flash on every visit. A same-day cached value is very likely
-  // still correct (or will be corrected within a moment anyway), so read it
-  // synchronously right after mount — before the network fetch even starts —
-  // instead of waiting on the round trip just to show what was already known
-  // a minute ago. Can't read it in the initial useState itself: that runs
-  // during the SSR-matching hydration render too, and localStorage isn't
-  // available server-side, so the hydration render must still start from
-  // the same zeros the server rendered to avoid a mismatch.
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(NEW_TODAY_CACHE_KEY);
-      if (!raw) return;
-      const cached = JSON.parse(raw) as { date: string; counts: Record<DeckKey, number> };
-      if (cached.date === studyDayKey()) setNewToday(cached.counts);
-    } catch {
-      // Corrupt/old cache shape — just falls through to the real fetch below.
-    }
-  }, []);
+  // Whether newToday holds a real answer yet. Until the first fetch after a
+  // page load resolves, the menu leaves New blank: showing the full daily
+  // limit (or a count saved on this device, outdated after studying on
+  // another) flashed a wrong number before the right one. Stays true after
+  // that, since handleCardUpdated keeps newToday current during a session.
+  const [newTodayKnown, setNewTodayKnown] = useState(false);
+
+  // Grading a never-studied card counts it as introduced right away, and
+  // undoing that gives it back, so the menu is already right when a session
+  // ends instead of waiting for the refetch. Only grading sets `mod`; an
+  // undo that lands back on reps 1 must not count as a new card.
+  function handleCardUpdated(source: DeckKey, dbId: number | string, patch: CardStatPatch) {
+    onCardUpdated?.(source, dbId, patch);
+    const id = `${source === "hanzi" || source === "hsk3" ? source : "wp"}-${dbId}`;
+    const introduced = patch.reps === 1 && patch.mod != null && !newTodayIds.has(id);
+    const undone = patch.reps === 0 && newTodayIds.has(id);
+    if (!introduced && !undone) return;
+    setNewTodayIds((prev) => {
+      const next = new Set(prev);
+      if (introduced) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setNewToday((n) => ({ ...n, [source]: Math.max(0, n[source] + (introduced ? 1 : -1)) }));
+  }
 
   useEffect(() => {
     // Re-fetches every time the deck menu becomes visible again (including
@@ -2447,6 +2451,7 @@ export default function FlashcardTab({
       .then((d) => {
         if (d.error || !Array.isArray(d.rows)) {
           setNewTodayFetched(true);
+          setNewTodayKnown(true);
           return;
         }
         const todayKey = studyDayKey();
@@ -2479,9 +2484,12 @@ export default function FlashcardTab({
         setNewToday(counts);
         setNewTodayIds(newIds);
         setNewTodayFetched(true);
-        localStorage.setItem(NEW_TODAY_CACHE_KEY, JSON.stringify({ date: todayKey, counts }));
+        setNewTodayKnown(true);
       })
-      .catch(() => setNewTodayFetched(true));
+      .catch(() => {
+        setNewTodayFetched(true);
+        setNewTodayKnown(true);
+      });
   }, [selectedDeck]);
 
   const hsk3Known = useMemo(
@@ -2497,12 +2505,12 @@ export default function FlashcardTab({
 
   const decks = useMemo(
     () => [
-      countDeck("hanzi", cards, mounted, newToday.hanzi),
-      countDeck("hsk3", hsk3Known, mounted, newToday.hsk3),
-      countDeck("random_words", randomWords, mounted, newToday.random_words),
-      countDeck("idioms", idioms, mounted, newToday.idioms),
+      countDeck("hanzi", cards, mounted, newTodayKnown ? newToday.hanzi : null),
+      countDeck("hsk3", hsk3Known, mounted, newTodayKnown ? newToday.hsk3 : null),
+      countDeck("random_words", randomWords, mounted, newTodayKnown ? newToday.random_words : null),
+      countDeck("idioms", idioms, mounted, newTodayKnown ? newToday.idioms : null),
     ].filter((d) => decksFor(isAdmin).includes(d.key)),
-    [cards, hsk3Known, randomWords, idioms, mounted, newToday, settingsSynced, isAdmin]
+    [cards, hsk3Known, randomWords, idioms, mounted, newToday, newTodayKnown, settingsSynced, isAdmin]
   );
 
   const { queue, pending } = useMemo(() => {
@@ -2618,7 +2626,7 @@ export default function FlashcardTab({
           <div className="space-y-2 text-base">
             <p className="flex items-center justify-between gap-8">
               <span className="text-zinc-600 dark:text-zinc-300">New:</span>
-              <span className="font-semibold tabular-nums text-blue-500 dark:text-blue-400">{d?.newCount ?? 0}</span>
+              <span className="font-semibold tabular-nums text-blue-500 dark:text-blue-400">{d?.newCount ?? ""}</span>
             </p>
             <p className="flex items-center justify-between gap-8">
               <span className="text-zinc-600 dark:text-zinc-300">Learning:</span>
@@ -2626,7 +2634,7 @@ export default function FlashcardTab({
             </p>
             <p className="flex items-center justify-between gap-8">
               <span className="text-zinc-600 dark:text-zinc-300">To Review:</span>
-              <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-500">{d?.dueCount ?? 0}</span>
+              <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-500">{d?.dueCount ?? ""}</span>
             </p>
           </div>
           <button
@@ -2676,7 +2684,7 @@ export default function FlashcardTab({
               setOverviewFor(null);
             }}
             onJumpToCard={onJumpToCard}
-            onCardUpdated={onCardUpdated}
+            onCardUpdated={handleCardUpdated}
           />
       </GridPrefProvider>
     </TrackpadModeProvider>
