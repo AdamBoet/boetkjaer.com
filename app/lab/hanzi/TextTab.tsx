@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HotkeysPanel, HotkeyRow, TIMER_STRIPES } from "./FlashcardTab";
+import { TIMER_STRIPES } from "./FlashcardTab";
+import { hotkeyAction } from "./hotkeys";
 
 const HAN = /\p{Script=Han}/u;
 const CELL_PX = 44; // fixed width per character, so the strip moves exactly one cell per answer
@@ -150,16 +151,12 @@ export default function TextTab() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable]")) return;
-      if (/^[1-5]$/.test(e.key)) {
-        e.preventDefault();
-        answer(Number(e.key));
-      } else if (e.key === " ") {
-        e.preventDefault();
-        answer(5);
-      }
+      const action = hotkeyAction(e, "pinyin"); // "tone1" … "tone5", "tone5alt"
+      if (!action) return;
+      e.preventDefault();
+      answer(Number(action[4]));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -240,13 +237,6 @@ export default function TextTab() {
           </svg>
           Restart
         </button>
-        <HotkeysPanel>
-          <HotkeyRow keys={["1"]} description="1st tone" />
-          <HotkeyRow keys={["2"]} description="2nd tone" />
-          <HotkeyRow keys={["3"]} description="3rd tone" />
-          <HotkeyRow keys={["4"]} description="4th tone" />
-          <HotkeyRow keys={["5", "Space"]} description="Neutral tone" />
-        </HotkeysPanel>
       </div>
 
       <div className="relative w-full max-w-[54rem]">

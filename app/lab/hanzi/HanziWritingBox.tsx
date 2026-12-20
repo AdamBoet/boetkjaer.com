@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import HanziWriter from "hanzi-writer";
 import { useTrackpadModeContext, TRACKPAD_CHANGED_EVENT } from "./TrackpadModeContext";
 import { useGridPref } from "./GridPrefContext";
+import { hotkeyAction } from "./hotkeys";
 
 // hanzi-writer runs colors through its own color-math (for animations etc.)
 // and can't parse the CSS "currentColor" keyword — passing it as a color
@@ -423,7 +424,7 @@ export default function HanziWritingBox({
         setShowOutline(!helpSettingsRef.current.showOutline);
         return;
       }
-      if (e.key === "h" || e.key === "H") {
+      if (hotkeyAction(e, "review") === "hint") {
         triggerHint();
         return;
       }

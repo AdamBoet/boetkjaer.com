@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { hotkeyAction } from "./hotkeys";
 
 // Must match HanziWritingBox.tsx's own TRACKPAD_MODE_KEY — this is the same
 // persisted preference, just also readable/writable from the review header.
@@ -83,7 +84,7 @@ export function TrackpadModeProvider({ children }: { children: React.ReactNode }
     window.dispatchEvent(new Event(TRACKPAD_CHANGED_EVENT));
   }, []);
 
-  // A single, always-present "T" listener for the whole review session —
+  // A single, always-present trackpad-hotkey (T) listener for the whole review session —
   // not just while a HanziWritingBox happens to be mounted (it wasn't
   // reachable at all while viewing the revealed static preview, which has
   // no box and thus no keydown handler of its own). `toggle` already
@@ -95,7 +96,7 @@ export function TrackpadModeProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (isEditableTarget(e.target)) return;
-      if (e.key === "t" || e.key === "T") toggle();
+      if (hotkeyAction(e, "review") === "trackpad") toggle();
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

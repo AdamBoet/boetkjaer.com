@@ -2,13 +2,14 @@
 
 import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
-import { useMemo, useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
 import { cardDueDiff, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
 import { TrackpadModeProvider, useTrackpadModeContext } from "./TrackpadModeContext";
+import { hotkeyAction, keyLabel, useHotkeys } from "./hotkeys";
 import { GridPrefProvider, useGridPref } from "./GridPrefContext";
 import ScreenshotUploadButton from "./ScreenshotUploadButton";
 import { ClickableHanziWord, ComponentsLine, fetchWordSegments } from "./WordLookup";
@@ -795,78 +796,93 @@ const GRADES: { key: Grade; label: string }[] = [
   { key: "easy", label: "Easy" },
 ];
 
-export function HotkeyRow({ keys, description }: { keys: string[]; description: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-      <span>{description}</span>
-      <span className="flex items-center gap-1 shrink-0">
-        {keys.map((key) => (
-          <kbd
-            key={key}
-            className="rounded border border-zinc-300 dark:border-zinc-600 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-300"
-          >
-            {key}
-          </kbd>
-        ))}
-      </span>
-    </div>
-  );
-}
-
-function TrackpadToggleButton() {
-  const { trackpadMode, toggle } = useTrackpadModeContext();
+// The "…" in the review header: every session setting except sound, which
+// keeps its own button. A row is one on/off switch.
+function ReviewMenuRow({ label, on, onToggle, hint }: { label: string; on: boolean; onToggle: () => void; hint?: string }) {
   return (
     <button
-      onClick={toggle}
-      aria-pressed={trackpadMode}
-      title="Toggle trackpad mode (T)"
-      className={`inline-flex items-center h-4 leading-none text-[11px] uppercase tracking-wide transition-colors ${
-        trackpadMode
-          ? "text-blue-500 dark:text-blue-400 [text-shadow:0_0_10px_rgba(59,130,246,0.85)]"
-          : "text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300"
-      }`}
-    >
-      Trackpad
-    </button>
-  );
-}
-
-function GridToggleButton() {
-  const { showGrid, toggle } = useGridPref();
-  return (
-    <button
-      onClick={toggle}
-      aria-pressed={showGrid}
-      title="Toggle writing-box grid"
-      className={`inline-flex items-center h-4 leading-none text-sm transition-colors ${
-        showGrid
-          ? "text-blue-500 dark:text-blue-400 [text-shadow:0_0_10px_rgba(59,130,246,0.85)]"
-          : "text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300"
-      }`}
-    >
-      田
-    </button>
-  );
-}
-
-function TimerToggleButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
+      role="menuitemcheckbox"
+      aria-checked={on}
       onClick={(e) => { e.currentTarget.blur(); onToggle(); }}
-      aria-pressed={on}
-      aria-label="Toggle 10s timer"
-      title="Toggle 10s timer"
-      className={`inline-flex items-center h-4 leading-none transition-colors ${
-        on
-          ? "text-blue-500 dark:text-blue-400 [filter:drop-shadow(0_0_6px_rgba(59,130,246,0.85))]"
-          : "text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300"
-      }`}
+      className="w-full flex items-center justify-between gap-4 rounded-lg px-3 py-2.5 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
     >
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" className="w-4 h-4">
-        <circle cx="10" cy="11" r="6.5" />
-        <path d="M10 7.5V11l2.25 1.5M8 2.25h4M10 2.25v2.25" />
-      </svg>
+      <span>
+        {label}
+        {hint && <span className="block text-xs text-zinc-400 dark:text-zinc-500">{hint}</span>}
+      </span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-blue-900 dark:bg-blue-600" : "bg-zinc-300 dark:bg-zinc-700"}`}>
+        <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-4" : ""}`} />
+      </span>
     </button>
+  );
+}
+
+function ReviewMenu({ source, timerOn, onToggleTimer }: { source: DeckKey; timerOn: boolean; onToggleTimer: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { trackpadMode, toggle: toggleTrackpad } = useTrackpadModeContext();
+  const { showGrid, toggle: toggleGrid } = useGridPref();
+  const { keys } = useHotkeys();
+
+  useEffect(() => {
+    if (!open) return;
+    function handlePointerDown(e: PointerEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    // Capture phase: Esc closes the menu first, instead of leaving the deck.
+    function handleKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKey, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative flex items-center h-4">
+      <button
+        onClick={(e) => { e.currentTarget.blur(); setOpen((v) => !v); }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="More settings"
+        title="More settings"
+        // Padding with a matching negative margin: a bigger tap target
+        // without moving the icon.
+        className="-m-2 p-2 text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+          <circle cx="3.5" cy="10" r="1.75" />
+          <circle cx="10" cy="10" r="1.75" />
+          <circle cx="16.5" cy="10" r="1.75" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full mt-3 w-60 z-20 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 shadow-lg animate-dropdown-in"
+        >
+          <ReviewMenuRow label="10s timer" on={timerOn} onToggle={onToggleTimer} />
+          {source === "hanzi" && <ReviewMenuRow label="Grid" on={showGrid} onToggle={toggleGrid} />}
+          {source === "hanzi" && (
+            <div className="hidden md:block">
+              <ReviewMenuRow
+                label={`Trackpad mode (${keyLabel(keys.trackpad)})`}
+                on={trackpadMode}
+                // Turning it on captures the mouse pointer, so the menu
+                // couldn't be closed by clicking outside it any more.
+                onToggle={() => { toggleTrackpad(); setOpen(false); }}
+              />
+            </div>
+          )}
+          <MusicMixRow />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -949,58 +965,6 @@ function timerColor(frac: number): string {
   return `rgb(${TIMER_COLOR_STOPS[TIMER_COLOR_STOPS.length - 1][1].join(", ")})`;
 }
 
-// `children` replaces the review's own rows — lets other tabs (e.g. Text)
-// reuse the same dropdown with their own hotkeys.
-export function HotkeysPanel({ source, children }: { source?: DeckKey; children?: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    if (open) document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [open]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex items-center h-4 leading-none gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500 uppercase tracking-wide hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
-      >
-        Hotkeys
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          className={`w-3 h-3 transition-transform ${open ? "rotate-180" : ""}`}
-        >
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-        </svg>
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full mt-3 w-56 space-y-2.5 z-20 text-left animate-dropdown-in">
-          {children ?? (
-            <>
-              <HotkeyRow keys={["Space"]} description="Show answer / Good" />
-              <HotkeyRow keys={["1"]} description="Again" />
-              <HotkeyRow keys={["2"]} description="Hard" />
-              <HotkeyRow keys={["3"]} description="Good" />
-              <HotkeyRow keys={["4"]} description="Easy" />
-              <HotkeyRow keys={["U"]} description="Undo" />
-              <HotkeyRow keys={["E"]} description="Edit card" />
-              {source === "hanzi" && <HotkeyRow keys={["R"]} description="Redraw character" />}
-              {source === "hanzi" && <HotkeyRow keys={["T"]} description="Toggle trackpad mode" />}
-              <HotkeyRow keys={["B"]} description="Open in Browse" />
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // Playback goes through the Web Audio API with clips fetched and decoded
 // ahead of time (preloadAudio), not an <audio> element whose src is swapped
 // per clip. Swapping src made every play re-open and re-decode the file —
@@ -1018,7 +982,7 @@ const AUDIO_MIX_KEY = "hanziAudioMixWithMusic";
 // iOS (Safari 16.4+) makes a web app choose: "playback" is heard with the
 // ringer switch on silent but pauses other apps' music, "ambient" plays over
 // music but goes quiet on silent. The page can't see the switch or whether
-// music is playing, so it's the user's toggle (MusicMixToggleButton).
+// music is playing, so it's the user's toggle (MusicMixRow).
 function getAudioSession(): { type: string } | undefined {
   return (navigator as unknown as { audioSession?: { type: string } }).audioSession;
 }
@@ -1210,39 +1174,22 @@ function playAudio(src: string, onEnded?: () => void) {
 
 // Only shown where the browser has the setting and a touch screen (iPhone and
 // iPad); elsewhere sounds always mix with music anyway.
-function MusicMixToggleButton() {
-  const [supported, setSupported] = useState(false);
-  const [on, setOn] = useState(false);
-
-  useEffect(() => {
-    setSupported(!!getAudioSession() && navigator.maxTouchPoints > 1);
-    setOn(readMixWithMusic());
-  }, []);
-
-  if (!supported) return null;
+function MusicMixRow() {
+  const [on, setOn] = useState(readMixWithMusic);
+  // Only ever rendered by an opened menu, so never on the server.
+  if (!getAudioSession() || navigator.maxTouchPoints <= 1) return null;
   return (
-    <button
-      onClick={() => {
+    <ReviewMenuRow
+      label="Play over music"
+      hint="No sound when the phone is on silent"
+      on={on}
+      onToggle={() => {
         const next = !on;
         setOn(next);
         localStorage.setItem(AUDIO_MIX_KEY, next ? "1" : "0");
         applyAudioSessionType();
       }}
-      aria-pressed={on}
-      aria-label="Play over music"
-      title="Play over music (off: plays on silent)"
-      className={`inline-flex items-center h-4 leading-none transition-colors ${
-        on
-          ? "text-blue-500 dark:text-blue-400 [filter:drop-shadow(0_0_6px_rgba(59,130,246,0.85))]"
-          : "text-zinc-400 dark:text-zinc-500"
-      }`}
-    >
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-        <path d="M7.5 15V4.5l9-2V13" />
-        <circle cx="5.25" cy="15" r="2.25" />
-        <circle cx="14.25" cy="13" r="2.25" />
-      </svg>
-    </button>
+    />
   );
 }
 
@@ -1964,7 +1911,12 @@ function ReviewSession({
       // Front or back, in every deck. A card left on its back is simply not
       // graded, so it's still there next time (same as the Decks button).
       if (e.key === "Escape") { onExit(); return; }
-      if (e.key.toLowerCase() === "u") {
+      const action = hotkeyAction(e, "review");
+      if (!action) return;
+      // Keys like Enter or the arrows would otherwise also press a focused
+      // button or scroll the card.
+      e.preventDefault();
+      if (action === "undo") {
         // On the back of a not-yet-graded card, Undo just flips back to the
         // front of that same card. Only on the front does it fall through
         // to actually undoing the previous card's grade.
@@ -1972,20 +1924,19 @@ function ReviewSession({
         undo.current();
         return;
       }
-      if (e.key.toLowerCase() === "e") { if (isAdmin) setEditOpen(true); return; }
-      if (e.key.toLowerCase() === "b") {
+      if (action === "edit") { if (isAdmin) setEditOpen(true); return; }
+      if (action === "browse") {
         if (current) onJumpToCard?.({ source: current.source, dbId: current.dbId });
         return;
       }
 
-      if (e.code === "Space") {
-        e.preventDefault();
+      if (action === "flip") {
         if (!revealed) setRevealed(true);
         else grade.current("good");
         return;
       }
 
-      if (e.key.toLowerCase() === "r" && current?.source === "hanzi") {
+      if (action === "redraw" && current?.source === "hanzi") {
         // Swaps whatever's currently drawn for a fresh blank box to trace
         // again, resetting the stroke count — on the front or the back,
         // without giving away the answer.
@@ -1997,20 +1948,17 @@ function ReviewSession({
         setRedoAttempt((n) => n + 1);
         return;
       }
-      if (e.key.toLowerCase() === "r" && current && current.source !== "hanzi" && revealed) {
+      if (action === "redraw" && current && current.source !== "hanzi" && revealed) {
         const urls = revealAudioUrls(current);
         if (urls.length > 0) playAudioSequence(urls);
         return;
       }
 
       if (!revealed) return;
-      // Timed out: only Again exists, so just 1 (and Space, above) grade —
-      // 2/3/4 do nothing rather than silently counting as Again.
-      if (timedOut && e.key !== "1") return;
-      if (e.key === "1") grade.current("again");
-      else if (e.key === "2") grade.current("hard");
-      else if (e.key === "3") grade.current("good");
-      else if (e.key === "4") grade.current("easy");
+      // Timed out: only Again exists, so just that key (and flip, above)
+      // grades — the others do nothing rather than silently counting as Again.
+      if (timedOut && action !== "again") return;
+      if (action === "again" || action === "hard" || action === "good" || action === "easy") grade.current(action);
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -2059,23 +2007,13 @@ function ReviewSession({
             height, so both stay aligned now that the header is items-start. */}
         <div className="flex flex-col items-stretch gap-2">
           <div className="flex items-center justify-end gap-4 h-5">
-            {current.source === "hanzi" && (
-              <div className="hidden md:flex">
-                <TrackpadToggleButton />
-              </div>
-            )}
-            {current.source === "hanzi" && <GridToggleButton />}
-            <TimerToggleButton on={timerOn} onToggle={toggleTimer} />
-            <MusicMixToggleButton />
             <AudioControl />
-            <div className="hidden md:block">
-              <HotkeysPanel source={current.source} />
-            </div>
+            <ReviewMenu source={current.source} timerOn={timerOn} onToggleTimer={toggleTimer} />
           </div>
           <button
             onClick={() => { if (revealed) flipBack(); else undo.current(); }}
             aria-label="Undo"
-            title="Undo (U)"
+            title="Undo"
             className="md:hidden flex items-center justify-center h-9 min-w-[5rem] rounded-lg border border-zinc-200 dark:border-zinc-800/70 text-zinc-400 dark:text-zinc-500 active:bg-zinc-200/60 dark:active:bg-zinc-900 transition-colors"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -2364,12 +2302,12 @@ export default function FlashcardTab({
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  // Space bar = Study Now on the deck-overview screen, mirroring its use
+  // The flip key (Space) = Study Now on the deck-overview screen, mirroring its use
   // as the primary reveal/grade action once inside a review session.
   useEffect(() => {
     if (!overviewFor || selectedDeck) return;
     function handleKey(e: KeyboardEvent) {
-      if (e.code === "Space") {
+      if (hotkeyAction(e, "review") === "flip") {
         e.preventDefault();
         setSelectedDeck(overviewFor);
       }

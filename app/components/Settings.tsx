@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTheme } from "next-themes";
+import { HOTKEYS, keyLabel, keyOf, rebindHotkey, resetHotkeys, useHotkeys, type HotkeyId } from "@/app/lab/hanzi/hotkeys";
+import { canOpen } from "@/lib/pages";
+import { useIsAdmin, useUser } from "./UserContext";
 
 // Settings button for the sidebar and mobile menu, plus its window:
 // personal info, the notification center (every push the phone can get)
@@ -14,7 +17,7 @@ type Field = { id: number; label: string; value: string; secret: boolean };
 type Daily = { id: string; title: string; url: string; at_time: string; enabled: boolean };
 type HabitSwitch = { id: number; name: string; interval_minutes: number; active: boolean };
 type Toggle = { id: string; label: string; enabled: boolean };
-type Tab = "personal" | "notifications" | "general";
+type Tab = "personal" | "notifications" | "hotkeys" | "general";
 
 const input =
   "h-9 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-sm outline-none focus:border-zinc-400 dark:focus:border-zinc-500";
@@ -309,6 +312,80 @@ function NotificationsTab({ setError }: { setError: (e: string | null) => void }
   );
 }
 
+function HotkeysTab() {
+  const isAdmin = useIsAdmin();
+  const { keys, changed } = useHotkeys();
+  // The hotkey waiting for its new key.
+  const [rebinding, setRebinding] = useState<HotkeyId | null>(null);
+
+  // Capture phase, and stopped there: the press must not also close this
+  // window (Esc) or trigger the page behind it.
+  useEffect(() => {
+    if (!rebinding) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") return setRebinding(null);
+      const key = keyOf(e);
+      if (!key) return;
+      rebindHotkey(rebinding, key);
+      setRebinding(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [rebinding]);
+
+  const keycap = "h-8 min-w-8 rounded-md px-2.5 text-xs font-medium";
+
+  return (
+    <div className="space-y-6">
+      {(
+        [
+          ["Flashcards", "review"],
+          ["Pinyin game", "pinyin"],
+        ] as const
+      ).map(([title, group]) => (
+        <section key={group}>
+          <h4 className="px-1 mb-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">{title}</h4>
+          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800">
+            {HOTKEYS.filter(h => h.group === group && (h.id !== "edit" || isAdmin)).map(h => (
+              <div key={h.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                <p className="min-w-0 text-sm truncate">{h.label}</p>
+                <button
+                  type="button"
+                  aria-label={`Change key for ${h.label}`}
+                  onClick={e => {
+                    e.currentTarget.blur(); // so Space is recorded, not a click
+                    setRebinding(rebinding === h.id ? null : h.id);
+                  }}
+                  className={`${keycap} shrink-0 transition-colors ${
+                    rebinding === h.id
+                      ? "bg-blue-900 dark:bg-blue-600 text-white"
+                      : "bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {rebinding === h.id ? "Press a key…" : keyLabel(keys[h.id])}
+                </button>
+              </div>
+            ))}
+            {group === "review" && (
+              <div className="flex items-center justify-between gap-3 px-4 py-2 text-zinc-400 dark:text-zinc-500">
+                <p className="text-sm">Back to decks</p>
+                <span className={`${keycap} inline-flex items-center`}>Esc</span>
+              </div>
+            )}
+          </div>
+        </section>
+      ))}
+      {changed && (
+        <button type="button" onClick={resetHotkeys} className={`${subtle} border border-zinc-200 dark:border-zinc-700`}>
+          Reset to defaults
+        </button>
+      )}
+    </div>
+  );
+}
+
 function GeneralTab() {
   const { resolvedTheme, setTheme } = useTheme();
   const dark = resolvedTheme === "dark";
@@ -335,6 +412,7 @@ export default function SettingsButton({ className }: { className: string }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("personal");
   const [error, setError] = useState<string | null>(null);
+  const user = useUser();
 
   useEffect(() => {
     if (!open) return;
@@ -346,6 +424,7 @@ export default function SettingsButton({ className }: { className: string }) {
   const tabs: { id: Tab; label: string }[] = [
     { id: "personal", label: "Personal" },
     { id: "notifications", label: "Notifications" },
+    ...(user && canOpen(user, "mandarin") ? [{ id: "hotkeys" as const, label: "Hotkeys" }] : []),
     { id: "general", label: "General" },
   ];
 
@@ -384,7 +463,8 @@ export default function SettingsButton({ className }: { className: string }) {
                       setError(null);
                       setTab(t.id);
                     }}
-                    className={`rounded-lg px-3 py-2 text-sm text-left transition-colors ${
+                    // Phones have no keyboard, and no room for a fourth tab.
+                    className={`${t.id === "hotkeys" ? "hidden sm:block " : ""}rounded-lg px-3 py-2 text-sm text-left transition-colors ${
                       tab === t.id
                         ? "bg-white dark:bg-zinc-800 shadow-sm font-medium"
                         : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -399,6 +479,7 @@ export default function SettingsButton({ className }: { className: string }) {
               <h3 className="text-base font-semibold mb-4 hidden sm:block">{tabs.find(t => t.id === tab)?.label}</h3>
               {tab === "personal" && <PersonalTab setError={setError} />}
               {tab === "notifications" && <NotificationsTab setError={setError} />}
+              {tab === "hotkeys" && <HotkeysTab />}
               {tab === "general" && <GeneralTab />}
               {error && <p className="mt-3 text-sm text-red-500 dark:text-red-400">{error}</p>}
             </div>
