@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff } from "./card-utils";
+import { cardDueDiff, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -492,7 +492,7 @@ function applySavedOrder(queue: DueCard[], savedIds: string[]): DueCard[] {
 // highest HSK levels always came last, when tired, so they lapsed, came due
 // again the next day, and landed at the end again.
 function fixedPosition(id: string): number {
-  const key = `${new Date().toDateString()}|${id}`;
+  const key = `${studyDayKey()}|${id}`;
   let h = 0x811c9dc5; // FNV-1a
   for (let i = 0; i < key.length; i++) {
     h ^= key.charCodeAt(i);
@@ -1140,9 +1140,29 @@ function playAudio(src: string, onEnded?: () => void) {
   // Read the mute/volume preferences fresh on every play, so this stays
   // correct regardless of mount order relative to the audio control.
   gainNode.gain.value = currentGainValue();
-  pending.then(
-    (buffer) => {
+  const resumed =
+    ctx.state === "running"
+      ? Promise.resolve(true)
+      : Promise.race([
+          ctx.resume().then(() => (ctx.state as string) === "running", () => false),
+          new Promise<boolean>((r) => setTimeout(() => r(false), 400)),
+        ]);
+  Promise.all([pending, resumed]).then(
+    ([buffer, running]) => {
       if (token !== playToken) return;
+      if (!running) {
+        // The context is stuck (e.g. after the computer slept or the output
+        // device changed) and would play silence. Play this clip through
+        // the plain element instead and start a fresh context next time.
+        if (audioCtx === ctx) {
+          audioCtx = null;
+          gainNode = null;
+          bufferCache.clear();
+          ctx.close().catch(() => {});
+        }
+        playWithElement(src, onEnded);
+        return;
+      }
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(gainNode!);
@@ -2342,7 +2362,7 @@ export default function FlashcardTab({
   // after a lapse on some later day (that's review_type 2) — so deduping
   // today's review_type-0 rows by (source, db_id) gives an accurate count
   // without needing a dedicated "was this a new card" column. Except a card
-  // still in its learning steps past midnight keeps logging review_type 0
+  // still in its learning steps past the 02:00 day start keeps logging review_type 0
   // the next day too — those come back in the API's `seenBefore` and are
   // skipped, or they'd eat into today's allowance a second time.
   const [newToday, setNewToday] = useState<Record<DeckKey, number>>({ hanzi: 0, hsk3: 0, random_words: 0, idioms: 0 });
@@ -2380,7 +2400,7 @@ export default function FlashcardTab({
       const raw = localStorage.getItem(NEW_TODAY_CACHE_KEY);
       if (!raw) return;
       const cached = JSON.parse(raw) as { date: string; counts: Record<DeckKey, number> };
-      if (cached.date === new Date().toDateString()) setNewToday(cached.counts);
+      if (cached.date === studyDayKey()) setNewToday(cached.counts);
     } catch {
       // Corrupt/old cache shape — just falls through to the real fetch below.
     }
@@ -2394,27 +2414,25 @@ export default function FlashcardTab({
     if (selectedDeck !== null) return;
     setNewTodayFetched(false);
     setSavedOrdersFetched(false);
-    fetch(`/api/session-order?day=${encodeURIComponent(new Date().toDateString())}`)
+    fetch(`/api/session-order?day=${encodeURIComponent(studyDayKey())}`)
       .then((r) => r.json())
       .then((d) => setSavedOrders(d.orders ?? {}))
       .catch(() => setSavedOrders({}))
       .finally(() => setSavedOrdersFetched(true));
-    // Scoped to today's local midnight onward — a revlog with months of
-    // history has no reason to be paged through in full just to answer a
-    // same-day question.
-    const sinceMidnight = new Date();
-    sinceMidnight.setHours(0, 0, 0, 0);
-    fetch(`/api/review-log?since=${encodeURIComponent(sinceMidnight.toISOString())}`)
+    // Scoped to the start of today's study day (02:00, see card-utils) — a
+    // revlog with months of history has no reason to be paged through in
+    // full just to answer a same-day question.
+    fetch(`/api/review-log?since=${encodeURIComponent(studyDayStart().toISOString())}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.error || !Array.isArray(d.rows)) {
           setNewTodayFetched(true);
           return;
         }
-        const todayKey = new Date().toDateString();
+        const todayKey = studyDayKey();
         const todays = (
           d.rows as { reviewed_at: string; time_taken_ms: number; source: DeckKey; db_id: string; review_type: number }[]
-        ).filter((r) => new Date(r.reviewed_at).toDateString() === todayKey);
+        ).filter((r) => studyDayKey(new Date(r.reviewed_at).getTime()) === todayKey);
         const timeMs = todays.reduce((s, r) => s + r.time_taken_ms, 0);
         setTodayStats({
           count: todays.length,
@@ -2499,7 +2517,7 @@ export default function FlashcardTab({
     fetch("/api/session-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deck: selectedDeck, day: new Date().toDateString(), card_ids: cardIds }),
+      body: JSON.stringify({ deck: selectedDeck, day: studyDayKey(), card_ids: cardIds }),
     }).catch(() => {});
   }, [selectedDeck, sessionReady, savedOrders, queue]);
 

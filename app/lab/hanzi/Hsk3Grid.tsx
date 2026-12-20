@@ -1,6 +1,7 @@
 "use client";
 
 import { LEVELS } from "./hsk3-levels";
+import { cardDueDiff } from "./card-utils";
 import { useIsAdmin } from "@/app/components/UserContext";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { tileStyle as masteryTileStyle, computeTooltipPos } from "./CharacterGrid";
@@ -217,12 +218,8 @@ function wordTextClass(word: string): string {
 }
 
 function relativeDue(word: Hsk3Word): string | null {
-  if (!word.mod || !word.interval) return null;
-  const r = new Date(word.mod * 1000);
-  const dueDay = new Date(r.getFullYear(), r.getMonth(), r.getDate() + word.interval);
-  const t = new Date();
-  const todayDay = new Date(t.getFullYear(), t.getMonth(), t.getDate());
-  const diff = Math.round((dueDay.getTime() - todayDay.getTime()) / 86400000);
+  const diff = cardDueDiff(word);
+  if (diff === null) return null;
   if (diff < 0) return "Overdue";
   if (diff === 0) return "Due today";
   return `Due in ${diff}d`;
