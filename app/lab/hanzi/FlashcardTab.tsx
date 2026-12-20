@@ -1048,6 +1048,8 @@ function getAudioCtx(): AudioContext | null {
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
+  // Only reached from an audible play: on iOS a "playback" session takes over
+  // the phone's audio and pauses other apps' music.
   // iOS mutes Web Audio when the ringer switch is on silent, unlike <audio>.
   // "playback" makes it behave like the old element did (Safari 16.4+).
   const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
@@ -1065,14 +1067,31 @@ function getAudioCtx(): AudioContext | null {
 
 function setAudioGain() {
   const value = currentGainValue();
+  if (value === 0) {
+    // Silent means not playing at all, and releasing the audio output, so
+    // other apps' music isn't interrupted (see playAudio).
+    stopAudio();
+    audioCtx?.suspend().catch(() => {});
+  }
   if (gainNode) gainNode.gain.value = value;
   if (fallbackAudio) fallbackAudio.volume = value;
+}
+
+// Decoding uses an offline context, which never touches the audio output, so
+// preloading can't interrupt music playing in another app.
+let decodeCtx: OfflineAudioContext | null = null;
+
+function getDecodeCtx(): OfflineAudioContext | null {
+  if (decodeCtx) return decodeCtx;
+  if (typeof window === "undefined" || !window.OfflineAudioContext) return null;
+  decodeCtx = new OfflineAudioContext(1, 1, 44100);
+  return decodeCtx;
 }
 
 // Starts fetching + decoding a clip so a later playAudio(url) is instant.
 // Safe to call repeatedly — each URL is only fetched once while cached.
 export function preloadAudio(url: string): Promise<AudioBuffer> | null {
-  const ctx = getAudioCtx();
+  const ctx = getDecodeCtx();
   if (!ctx || !url) return null;
   const cached = bufferCache.get(url);
   if (cached) {
@@ -1127,6 +1146,9 @@ function playWithElement(src: string, onEnded?: () => void) {
 
 function playAudio(src: string, onEnded?: () => void) {
   stopAudio();
+  // Muted: don't play at all. Even a zero-volume clip makes iOS pause
+  // whatever music is playing in another app.
+  if (currentGainValue() === 0) return;
   const token = playToken;
   const ctx = getAudioCtx();
   const pending = ctx ? preloadAudio(src) : null;
@@ -1157,7 +1179,6 @@ function playAudio(src: string, onEnded?: () => void) {
         if (audioCtx === ctx) {
           audioCtx = null;
           gainNode = null;
-          bufferCache.clear();
           ctx.close().catch(() => {});
         }
         playWithElement(src, onEnded);
