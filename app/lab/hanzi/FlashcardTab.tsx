@@ -2020,9 +2020,10 @@ function ReviewSession({
         {/* On mobile, Undo is a full-width rectangle under the icon row —
             a bigger tap target than another 16px icon squeezed in the row.
             h-5 on the icon row matches the back button's text-sm line
-            height, so both stay aligned now that the header is items-start. */}
+            height, so both stay aligned now that the header is items-start.
+            The icons are centered over the (wider) Undo button. */}
         <div className="flex flex-col items-stretch gap-2">
-          <div className="flex items-center justify-end gap-4 h-5">
+          <div className="flex items-center justify-center gap-4 h-5">
             <AudioControl />
             <ReviewMenu source={current.source} timerOn={timerOn} onToggleTimer={toggleTimer} />
           </div>
