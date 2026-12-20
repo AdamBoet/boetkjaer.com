@@ -16,7 +16,8 @@ how they fit together:
        refresh_words_phrases) — NOT the sentence text itself (see tier 2).
      - hanzi_cards: daily_words (3 real, frequency-tiered example words via
        tools/hanzi_lookup.js, no generative AI — deliberately mechanical,
-       already reliable) + a mechanical first-draft `pronunciation`/`front`/
+       already reliable; a measure word with no compounds gets phrases
+       like 一艘军舰 instead) + a mechanical first-draft `pronunciation`/`front`/
        `components` for brand-new cards (see tier 3) + all TTS audio.
      - New HSK cards and screenshot reading are done by the tier 2 routine
        too (Claude looks at the screenshot itself); this run just voices
@@ -664,6 +665,17 @@ _WORD_PINYIN_FIXES = {
 # words, so daily_words keeps one " / " group per reading.
 _NO_WORDS_PLACEHOLDER = "—"
 
+# How many of the most common nouns a measure word's example phrases are
+# drawn from (see measure_phrases in pick_example_words).
+MEASURE_NOUN_POOL = 8
+
+
+def _with_article(noun: str) -> str:
+    """'warship' -> 'a warship', for the meaning of a 一 + measure word phrase."""
+    if re.match(r"(?:a|an|the|to)\s", noun, re.IGNORECASE):
+        return noun
+    return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"
+
 
 # --- Readings from learned words ------------------------------------------
 #
@@ -1099,9 +1111,28 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "", 
                 seen.add(pair[0])
         return selected
 
+    def measure_phrases(reading: str | None, needed: int) -> list[tuple[str, str]]:
+        """Phrases like 一艘军舰 (a warship), for a measure word the
+        dictionary has no compounds for (艘). Picked at random among the most
+        common nouns that take it, so they vary between refreshes."""
+        nouns: dict[str, str] = {}
+        for item in data.get("measures", []):
+            if reading and item["reading"].lower().replace("u:", "v") != reading:
+                continue
+            if item["pinyin"][:1].isupper() or _is_rare_definition(item["definition"]):
+                continue
+            meaning = first_clean_sense(item["definition"], item["pinyin"])
+            if meaning:
+                nouns.setdefault(item["simplified"], meaning)
+        jieba.initialize()
+        common = sorted(nouns, key=lambda w: -(jieba.dt.FREQ.get(w) or 0))[:MEASURE_NOUN_POOL]
+        picked = random.sample(common, min(needed, len(common)))
+        return [(f"一{character}{noun}", _with_article(nouns[noun])) for noun in picked]
+
     readings = parse_readings(pronunciation) if pronunciation else []
     if len(readings) <= 1:
-        return [collect_flat(readings[0] if readings else None)]
+        reading = readings[0] if readings else None
+        return [collect_flat(reading) or measure_phrases(reading, count)]
 
     def pick_for_reading(reading: str, needed: int, seen: set[str], allow_proper: bool) -> list[tuple[str, str]]:
         picked: list[tuple[str, str]] = []
@@ -1146,6 +1177,9 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "", 
         return groups
 
     groups = collect_grouped()
+    for r in readings:
+        if not groups[r]:
+            groups[r] = measure_phrases(r, 1)
     # An empty group is kept (rendered as a placeholder by the callers), not
     # dropped — dropping it also dropped its " / " separator, so daily_words
     # stopped lining up with the card's readings (圈: three readings, two

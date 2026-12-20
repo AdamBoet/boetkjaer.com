@@ -103,6 +103,34 @@ function resolveDefinition(word, pinyin, definition) {
   return definition;
 }
 
+// CC-CEDICT notes a noun's measure words at the end of the noun's own entry
+// ("CL:條|条[tiao2],艘[sou1]"). Invert that: every noun that takes `char` as
+// its measure word, with the reading `char` has there. The `hanzi` package
+// has no search over definitions, so scan its dictionary file directly.
+let cedictLines = null;
+function nounsMeasuredBy(char) {
+  cedictLines ??= require('hanzi/lib/data/cedict_ts.u8.js').split(/\r?\n/);
+  const nouns = [];
+  for (const line of cedictLines) {
+    if (!line.includes('CL:') || !line.includes(char)) continue;
+    const m = line.match(/^\S+ (\S+) \[([^\]]+)\] \/(.*)\/\s*$/);
+    if (!m) continue;
+    const senses = m[3].split('/');
+    for (const cl of senses.filter((s) => s.startsWith('CL:')).join(',').replace(/CL:/g, '').split(',')) {
+      const c = cl.match(/^(?:[^|[]+\|)?([^|[]+)\[([^\]]+)\]$/);
+      if (!c || c[1] !== char) continue;
+      nouns.push({
+        simplified: m[1],
+        pinyin: m[2],
+        definition: senses.filter((s) => !s.startsWith('CL:')).join('/'),
+        reading: c[2],
+      });
+      break;
+    }
+  }
+  return nouns;
+}
+
 function lookupCharacter(char) {
   if (!hanzi.ifComponentExists(char) && hanzi.getPinyin(char).length === 0) {
     return { character: char, error: 'not found' };
@@ -142,6 +170,7 @@ function lookupCharacter(char) {
       medium: shapeExamples(examplesRaw[1]),
       low: shapeExamples(examplesRaw[2]),
     },
+    measures: nounsMeasuredBy(char),
   };
 }
 
