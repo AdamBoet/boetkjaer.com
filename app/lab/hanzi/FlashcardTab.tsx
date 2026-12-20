@@ -9,7 +9,7 @@ import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
 import { TrackpadModeProvider, useTrackpadModeContext } from "./TrackpadModeContext";
-import { hotkeyAction, keyLabel, useHotkeys } from "./hotkeys";
+import { hotkeyAction } from "./hotkeys";
 import { GridPrefProvider, useGridPref } from "./GridPrefContext";
 import ScreenshotUploadButton from "./ScreenshotUploadButton";
 import { ClickableHanziWord, ComponentsLine, fetchWordSegments } from "./WordLookup";
@@ -798,7 +798,7 @@ const GRADES: { key: Grade; label: string }[] = [
 
 // The "…" in the review header: every session setting except sound, which
 // keeps its own button. A row is one on/off switch.
-function ReviewMenuRow({ label, on, onToggle, hint }: { label: string; on: boolean; onToggle: () => void; hint?: string }) {
+function ReviewMenuRow({ label, on, onToggle }: { label: string; on: boolean; onToggle: () => void }) {
   return (
     <button
       role="menuitemcheckbox"
@@ -806,10 +806,7 @@ function ReviewMenuRow({ label, on, onToggle, hint }: { label: string; on: boole
       onClick={(e) => { e.currentTarget.blur(); onToggle(); }}
       className="w-full flex items-center justify-between gap-4 rounded-lg px-3 py-2.5 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
     >
-      <span>
-        {label}
-        {hint && <span className="block text-xs text-zinc-400 dark:text-zinc-500">{hint}</span>}
-      </span>
+      <span>{label}</span>
       <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-blue-900 dark:bg-blue-600" : "bg-zinc-300 dark:bg-zinc-700"}`}>
         <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-4" : ""}`} />
       </span>
@@ -822,7 +819,6 @@ function ReviewMenu({ source, timerOn, onToggleTimer }: { source: DeckKey; timer
   const ref = useRef<HTMLDivElement>(null);
   const { trackpadMode, toggle: toggleTrackpad } = useTrackpadModeContext();
   const { showGrid, toggle: toggleGrid } = useGridPref();
-  const { keys } = useHotkeys();
 
   useEffect(() => {
     if (!open) return;
@@ -864,14 +860,14 @@ function ReviewMenu({ source, timerOn, onToggleTimer }: { source: DeckKey; timer
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full mt-3 w-60 z-20 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 shadow-lg animate-dropdown-in"
+          className="absolute right-0 top-full mt-3 w-44 z-20 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 shadow-lg animate-dropdown-in"
         >
-          <ReviewMenuRow label="10s timer" on={timerOn} onToggle={onToggleTimer} />
+          <ReviewMenuRow label="Timer" on={timerOn} onToggle={onToggleTimer} />
           {source === "hanzi" && <ReviewMenuRow label="Grid" on={showGrid} onToggle={toggleGrid} />}
           {source === "hanzi" && (
             <div className="hidden md:block">
               <ReviewMenuRow
-                label={`Trackpad mode (${keyLabel(keys.trackpad)})`}
+                label="Trackpad"
                 on={trackpadMode}
                 // Turning it on captures the mouse pointer, so the menu
                 // couldn't be closed by clicking outside it any more.
@@ -1196,8 +1192,7 @@ function MusicMixRow() {
   if (!getAudioSession() || navigator.maxTouchPoints <= 1) return null;
   return (
     <ReviewMenuRow
-      label="Play over music"
-      hint="No sound when the phone is on silent"
+      label="Music"
       on={on}
       onToggle={() => {
         const next = !on;
