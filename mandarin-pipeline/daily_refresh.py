@@ -16,7 +16,7 @@ how they fit together:
        refresh_words_phrases) — NOT the sentence text itself (see tier 2).
      - hanzi_cards: daily_words (3 real, frequency-tiered example words via
        tools/hanzi_lookup.js, no generative AI — deliberately mechanical,
-       already reliable; a measure word with no compounds gets phrases
+       already reliable; a measure word with few or no compounds gets phrases
        like 一艘军舰 instead) + a mechanical first-draft `pronunciation`/`front`/
        `components` for brand-new cards (see tier 3) + all TTS audio.
      - New HSK cards and screenshot reading are done by the tier 2 routine
@@ -669,6 +669,31 @@ _NO_WORDS_PLACEHOLDER = "—"
 # drawn from (see measure_phrases in pick_example_words).
 MEASURE_NOUN_POOL = 8
 
+# Where CC-CEDICT's first sense doesn't fit "one of this noun" (糖 "sugar",
+# 牙齿 "dental").
+_MEASURE_NOUN_MEANINGS = {
+    "糖": "a piece of candy",
+    "牙齿": "a tooth",
+    "宝石": "a gemstone",
+    "蛀牙": "a rotten tooth",
+    "高丽菜": "a cabbage",
+    "公交车": "a bus",
+    "轿车": "a sedan",
+    "船": "a ship",
+}
+
+# Not said on their own after a measure word (一颗珠子, not 一颗珠).
+_MEASURE_NOUN_SKIP = {"珠", "齿"}
+
+
+def measure_word_readings(pronunciation: str, front: str) -> set[str]:
+    """The readings whose own meaning on the card says it's a measure word
+    (只: zhī "classifier for birds and certain animals", but not zhǐ)."""
+    readings, glosses = parse_readings(pronunciation), front.split(" / ")
+    if len(readings) != len(glosses):
+        return set()
+    return {r for r, g in zip(readings, glosses) if re.search(r"classifier|measure word", g, re.IGNORECASE)}
+
 
 def _with_article(noun: str) -> str:
     """'warship' -> 'a warship', for the meaning of a 一 + measure word phrase."""
@@ -891,7 +916,8 @@ def sync_learned_readings(learned: dict[str, dict[str, list[tuple[str, str]]]]) 
     return changed
 
 
-def pick_example_words(character: str, count: int = 3, pronunciation: str = "", known: dict | None = None) -> list[list[tuple[str, str]]]:
+def pick_example_words(character: str, count: int = 3, pronunciation: str = "", known: dict | None = None,
+                       front: str = "") -> list[list[tuple[str, str]]]:
     """No generative AI here — real, frequency-tiered example words (with
     their dictionary definitions) from the same `hanzi` npm data
     tools/hanzi_lookup.js already uses during card authoring, just randomly
@@ -1113,26 +1139,38 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "", 
 
     def measure_phrases(reading: str | None, needed: int) -> list[tuple[str, str]]:
         """Phrases like 一艘军舰 (a warship), for a measure word the
-        dictionary has no compounds for (艘). Picked at random among the most
-        common nouns that take it, so they vary between refreshes."""
+        dictionary has few or no compounds for (艘, 颗). Picked at random
+        among the most common nouns that take it, so they vary between
+        refreshes; never two with the same meaning (心 and 心脏: heart)."""
         nouns: dict[str, str] = {}
         for item in data.get("measures", []):
             if reading and item["reading"].lower().replace("u:", "v") != reading:
                 continue
             if item["pinyin"][:1].isupper() or _is_rare_definition(item["definition"]):
                 continue
-            meaning = first_clean_sense(item["definition"], item["pinyin"])
+            if item["simplified"] in _MEASURE_NOUN_SKIP:
+                continue
+            meaning = _MEASURE_NOUN_MEANINGS.get(item["simplified"]) or first_clean_sense(item["definition"], item["pinyin"])
             if meaning:
-                nouns.setdefault(item["simplified"], meaning)
+                nouns.setdefault(item["simplified"], _with_article(meaning))
         jieba.initialize()
-        common = sorted(nouns, key=lambda w: -(jieba.dt.FREQ.get(w) or 0))[:MEASURE_NOUN_POOL]
+        by_meaning: dict[str, str] = {}
+        for noun in sorted(nouns, key=lambda w: -(jieba.dt.FREQ.get(w) or 0)):
+            by_meaning.setdefault(nouns[noun], noun)
+        common = list(by_meaning.items())[:MEASURE_NOUN_POOL]
         picked = random.sample(common, min(needed, len(common)))
-        return [(f"一{character}{noun}", _with_article(nouns[noun])) for noun in picked]
+        return [(f"一{character}{noun}", meaning) for meaning, noun in picked]
+
+    # Ordinary words come first; a measure word's empty slots get phrases.
+    measure_readings = measure_word_readings(pronunciation, front)
 
     readings = parse_readings(pronunciation) if pronunciation else []
     if len(readings) <= 1:
         reading = readings[0] if readings else None
-        return [collect_flat(reading) or measure_phrases(reading, count)]
+        words = collect_flat(reading)
+        if not words or reading in measure_readings:
+            words += measure_phrases(reading, count - len(words))
+        return [words]
 
     def pick_for_reading(reading: str, needed: int, seen: set[str], allow_proper: bool) -> list[tuple[str, str]]:
         picked: list[tuple[str, str]] = []
@@ -1180,6 +1218,11 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "", 
     for r in readings:
         if not groups[r]:
             groups[r] = measure_phrases(r, 1)
+    for r in readings:
+        free = count - sum(len(g) for g in groups.values())
+        if r in measure_readings and free > 0:
+            have = {w for w, _ in groups[r]}
+            groups[r] += [p for p in measure_phrases(r, free) if p[0] not in have]
     # An empty group is kept (rendered as a placeholder by the callers), not
     # dropped — dropping it also dropped its " / " separator, so daily_words
     # stopped lining up with the card's readings (圈: three readings, two
@@ -1207,7 +1250,7 @@ def refresh_hanzi(limit=None, settings=None):
     voice = get_setting(settings, "hanzi", "voice")
     cards = sb_select_all(
         "hanzi_cards",
-        "select=note_id,character,pronunciation,mod,interval,reps,type,daily_words_generated_at,pronunciation_checked_at",
+        "select=note_id,character,pronunciation,front,mod,interval,reps,type,daily_words_generated_at,pronunciation_checked_at",
     )
     due_today_count = sum(1 for c in cards if is_due_today(c))
     # daily_words is grouped one-group-per-reading (pick_example_words), so
@@ -1245,7 +1288,7 @@ def refresh_hanzi(limit=None, settings=None):
         result = {}
 
         def do_it(char=char, note_id=note_id, pronunciation=pronunciation, result=result):
-            groups = pick_example_words(char, word_count, pronunciation)
+            groups = pick_example_words(char, word_count, pronunciation, front=card.get("front") or "")
             if not any(groups) and len(parse_readings(pronunciation)) == 1:
                 # The one reading has no words filed under it (谁: the
                 # dictionary files its words under shuí, not shéi) — any
@@ -1478,7 +1521,7 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
                 "interval": 0, "reps": 0, "lapses": 0, "factor": DEFAULT_FACTOR,
                 "queue": 0, "due": 0, "type": 0, "mod": int(time.time()), "learning_step": None,
             }
-            groups = pick_example_words(char, word_count, pronunciation)
+            groups = pick_example_words(char, word_count, pronunciation, front=front)
             if any(groups):
                 all_words = [w for g in groups for w, _ in g]
                 row["daily_words"] = format_daily_words(groups)
