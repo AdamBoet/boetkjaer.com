@@ -1106,6 +1106,22 @@ function stopAudio() {
   }
 }
 
+// Throws away the running audio output, so the next clip opens a new one
+// under the current session type. Changing the type under an output that's
+// already running isn't reliably picked up by iOS.
+function restartAudioOutput() {
+  stopAudio();
+  const old = audioCtx;
+  audioCtx = null;
+  gainNode = null;
+  fallbackAudio?.removeAttribute("src");
+  fallbackAudio?.load();
+  fallbackAudio = null;
+  applyAudioSessionType();
+  // And again once the old output has let go of the phone's audio.
+  old?.close().then(applyAudioSessionType, () => {});
+}
+
 function playWithElement(src: string, onEnded?: () => void) {
   if (!fallbackAudio) fallbackAudio = new Audio();
   fallbackAudio.volume = currentGainValue();
@@ -1187,7 +1203,7 @@ function MusicMixRow() {
         const next = !on;
         setOn(next);
         localStorage.setItem(AUDIO_MIX_KEY, next ? "1" : "0");
-        applyAudioSessionType();
+        restartAudioOutput();
       }}
     />
   );
