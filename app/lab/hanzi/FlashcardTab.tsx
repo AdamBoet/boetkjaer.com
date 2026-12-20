@@ -1910,7 +1910,9 @@ function ReviewSession({
       const target = e.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
 
-      if (e.key === "Escape" && !revealed) { onExit(); return; }
+      // Front or back, in every deck. A card left on its back is simply not
+      // graded, so it's still there next time (same as the Decks button).
+      if (e.key === "Escape") { onExit(); return; }
       if (e.key.toLowerCase() === "u") {
         // On the back of a not-yet-graded card, Undo just flips back to the
         // front of that same card. Only on the front does it fall through
