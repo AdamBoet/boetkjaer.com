@@ -1017,9 +1017,35 @@ let playToken = 0;
 const bufferCache = new Map<string, Promise<AudioBuffer>>();
 const BUFFER_CACHE_LIMIT = 40;
 
+// Leaving the app on iOS interrupts the audio output: the context sits in
+// "interrupted" and often won't resume, and the session type can come back
+// as the default (which acts like "ambient": silent on silent mode). So when
+// the page is shown again, throw the old output away and re-apply the type;
+// the next clip opens a fresh one inside the tap that plays it.
+let lifecycleHooked = false;
+function hookPageLifecycle() {
+  if (lifecycleHooked || typeof document === "undefined") return;
+  lifecycleHooked = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") stopAudio();
+    else restartAudioOutput();
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) restartAudioOutput();
+  });
+}
+
 function getAudioCtx(): AudioContext | null {
+  // A context that was interrupted or closed can't be trusted to play;
+  // replace it while we're still inside the user's tap.
+  if (audioCtx && audioCtx.state !== "running" && audioCtx.state !== "suspended") {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+    gainNode = null;
+  }
   if (audioCtx) return audioCtx;
   if (typeof window === "undefined") return null;
+  hookPageLifecycle();
   const Ctor =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
