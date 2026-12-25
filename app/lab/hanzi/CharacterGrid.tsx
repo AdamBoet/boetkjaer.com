@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useTheme } from "next-themes";
 import { cardDueDiff } from "./card-utils";
 
@@ -45,22 +45,126 @@ export function tileStyle(percentile?: number, isDark = true): Record<string, st
     : { backgroundColor: `hsl(${hue} 65% 78%)`, borderColor: `hsl(${hue} 55% 48%)` };
 }
 
-export function LegendSwatches() {
+// Not studied yet, but the character is in one of your other decks (HSK,
+// random words, 成语): first in line for a hanzi card.
+export function otherDeckStyle(isDark = true): Record<string, string> {
+  return isDark
+    ? { backgroundColor: "hsl(212 35% 19%)", borderColor: "hsl(212 45% 40%)" }
+    : { backgroundColor: "hsl(212 70% 92%)", borderColor: "hsl(212 55% 72%)" };
+}
+
+export function LegendSwatches({ withOtherDecks = false }: { withOtherDecks?: boolean }) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-  const items: [string, number][] = [["Easy", 0], ["Harder", 0.5], ["Hardest", 1]];
+  const items: [string, Record<string, string>][] = [
+    ["Easy", tileStyle(0, isDark)],
+    ["Harder", tileStyle(0.5, isDark)],
+    ["Hardest", tileStyle(1, isDark)],
+    ...(withOtherDecks ? [["In other decks", otherDeckStyle(isDark)] as [string, Record<string, string>]] : []),
+  ];
   return (
     <>
-      {items.map(([label, p]) => (
+      {items.map(([label, style]) => (
         <span key={label} className="flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-sm inline-block"
-            style={{ ...tileStyle(p, isDark), borderWidth: 1 }}
-          />
+          <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ ...style, borderWidth: 1 }} />
           {label}
         </span>
       ))}
     </>
+  );
+}
+
+// public/hanzi-frequency.json: the frequency list the nightly pipeline ranks
+// hanzi cards by (Jun Da's ranks, traditional-only characters left out), so
+// the table can show where the characters without a card yet sit. Built by
+// mandarin-pipeline/tools/build_frequency.py.
+export interface TopChar {
+  r: number; // rank; numbers of left-out characters are skipped
+  c: string;
+  p: string; // pinyin, tone marks, readings joined by " / "
+  m: string; // short CC-CEDICT gloss
+}
+export type FrequencyList = TopChar[];
+
+// Ranks shown in full in the main table; past it only what's yours.
+const TOP_TABLE = 3000;
+
+// A word from another deck (HSK, random words, 成语) that uses a character.
+export interface DeckWord {
+  word: string;
+  pinyin?: string | null;
+  meaning?: string | null;
+}
+
+type GridItem =
+  | { kind: "card"; key: string; rank: number; card: HanziCard }
+  | { kind: "gap"; key: string; rank: number; character: string; pinyin: string; meaning: string; rare?: boolean };
+
+// Two tables, both in rank order. `main`: the deck's cards plus a faded
+// tile for every top-3000 rank without a card yet. `extra`: only what lies
+// past rank 3000 and matters to you, i.e. cards out there (filled in from
+// other decks) and other-deck characters still waiting for one, each at its
+// true rank; never the rest of the frequency list.
+function gridItems(cards: HanziCard[], freq?: FrequencyList, otherDeckWords?: Map<string, DeckWord[]>) {
+  const items: GridItem[] = cards.map((card) => ({ kind: "card", key: `c${card.note_id}`, rank: card.rank, card }));
+  if (freq) {
+    const have = new Set(cards.map((c) => c.character));
+    freq.forEach((t) => {
+      const rank = t.r;
+      if (have.has(t.c) || (rank > TOP_TABLE && !otherDeckWords?.has(t.c))) return;
+      items.push({ kind: "gap", key: `g${rank}`, rank, character: t.c, pinyin: t.p, meaning: t.m });
+    });
+  }
+  // Stable: two items on one rank keep cards first, in fetch order.
+  items.sort((a, b) => a.rank - b.rank);
+  const cutoff = freq ? TOP_TABLE : Infinity;
+  // Characters from your words that the frequency list doesn't rank at all
+  // (it stops around 8,900): no rank, so no hanzi card either.
+  const rare: GridItem[] = [];
+  if (freq && otherDeckWords) {
+    const ranked = new Set(freq.map((t) => t.c));
+    const have = new Set(cards.map((c) => c.character));
+    for (const ch of otherDeckWords.keys()) {
+      if (ranked.has(ch) || have.has(ch)) continue;
+      rare.push({ kind: "gap", key: `r${ch}`, rank: Infinity, character: ch, pinyin: "", meaning: "", rare: true });
+    }
+  }
+  return { main: items.filter((i) => i.rank <= cutoff), extra: items.filter((i) => i.rank > cutoff), rare };
+}
+
+const rankLabel = (item: GridItem) => (item.kind === "gap" && item.rare ? "9000+" : String(item.rank));
+
+// The other-deck words an unstudied character appears in.
+function DeckWords({ words }: { words: DeckWord[] }) {
+  const shown = words.slice(0, 5);
+  return (
+    <div className="space-y-1 border-t border-zinc-100 dark:border-zinc-800 pt-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-400">In your words</p>
+      {shown.map((w) => (
+        <p key={w.word} className="text-xs leading-snug">
+          <span className="text-zinc-900 dark:text-zinc-100">{w.word}</span>
+          {w.pinyin && <span className="text-zinc-500 dark:text-zinc-400"> {w.pinyin}</span>}
+          {w.meaning && <span className="block text-zinc-500 dark:text-zinc-400 line-clamp-1">{w.meaning}</span>}
+        </p>
+      ))}
+      {words.length > shown.length && <p className="text-[10px] text-zinc-400">+{words.length - shown.length} more</p>}
+    </div>
+  );
+}
+
+function GapTooltip({ item, words }: { item: Extract<GridItem, { kind: "gap" }>; words?: DeckWord[] }) {
+  return (
+    <div className="w-56 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl p-3.5 space-y-3 text-sm text-zinc-900 dark:text-zinc-100">
+      <div className="flex items-start gap-3">
+        <span className="text-4xl leading-none">{item.character}</span>
+        <div className="min-w-0">
+          {item.pinyin && <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-snug">{item.pinyin}</p>}
+          {item.meaning && <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-snug mt-0.5 line-clamp-2">{item.meaning}</p>}
+        </div>
+      </div>
+      <p className="text-xs text-zinc-500">Not in your deck yet · {item.rare ? "very rare, not ranked" : `#${item.rank}`}</p>
+      {words && <DeckWords words={words} />}
+    </div>
   );
 }
 
@@ -88,7 +192,7 @@ function dueSoon(card: HanziCard): string | null {
   return `Due in ${diff}d`;
 }
 
-export function Tooltip({ card, percentile }: { card: HanziCard; percentile?: number }) {
+export function Tooltip({ card, percentile, words }: { card: HanziCard; percentile?: number; words?: DeckWord[] }) {
   const due = dueSoon(card);
 
   const diffPct = percentile != null ? Math.round(percentile * 100) : null;
@@ -156,15 +260,7 @@ export function Tooltip({ card, percentile }: { card: HanziCard; percentile?: nu
         </div>
       )}
 
-      <a
-        href={`https://hanzicraft.com/character/${encodeURIComponent(card.character)}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="pointer-events-auto block text-center text-[10px] text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors border-t border-zinc-100 dark:border-zinc-800 pt-2 mt-1"
-        onClick={(e) => e.stopPropagation()}
-      >
-        View on HanziCraft →
-      </a>
+      {words && <DeckWords words={words} />}
     </div>
   );
 }
@@ -172,14 +268,19 @@ export function Tooltip({ card, percentile }: { card: HanziCard; percentile?: nu
 export default function CharacterGrid({
   cards,
   scoreMap,
+  freq,
+  otherDeckWords,
 }: {
   cards: HanziCard[];
   scoreMap?: Map<number, number>;
+  freq?: FrequencyList;
+  otherDeckWords?: Map<string, DeckWord[]>;
 }) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-  const [hovered, setHovered] = useState<HanziCard | null>(null);
-  const [pinned, setPinned] = useState<HanziCard | null>(null);
+  const { main, extra, rare } = useMemo(() => gridItems(cards, freq, otherDeckWords), [cards, freq, otherDeckWords]);
+  const [hovered, setHovered] = useState<GridItem | null>(null);
+  const [pinned, setPinned] = useState<GridItem | null>(null);
   const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 });
   const [pinnedPos, setPinnedPos] = useState({ x: 0, y: 0 });
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -210,11 +311,11 @@ export default function CharacterGrid({
     if (hideTimer.current) { clearTimeout(hideTimer.current); hideTimer.current = null; }
   }, []);
 
-  const scheduleShow = useCallback((card: HanziCard) => {
+  const scheduleShow = useCallback((item: GridItem) => {
     if (showTimer.current) clearTimeout(showTimer.current);
     showTimer.current = setTimeout(() => {
       if (Date.now() < scrollingUntil.current) return;
-      setHovered(card);
+      setHovered(item);
     }, 220);
   }, []);
 
@@ -226,48 +327,88 @@ export default function CharacterGrid({
     if (!pinned) setHoverPos({ x: e.clientX, y: e.clientY });
   }, [pinned]);
 
-  const handleTileClick = useCallback((e: React.MouseEvent<HTMLDivElement>, card: HanziCard) => {
+  const handleTileClick = useCallback((e: React.MouseEvent<HTMLDivElement>, item: GridItem) => {
     e.stopPropagation();
     cancelShow();
-    if (pinned?.note_id === card.note_id) { setPinned(null); return; }
+    if (pinned?.key === item.key) { setPinned(null); return; }
     setPinnedPos({ x: e.clientX, y: e.clientY });
-    setPinned(card);
+    setPinned(item);
   }, [pinned, cancelShow]);
 
-  const activeCard = pinned ?? hovered;
+  // Unstudied tiles (a card with no reviews yet, or no card at all) go blue
+  // when the character is in another deck; studied ones keep their colour.
+  const tileStyleFor = (item: GridItem) => {
+    const studied = item.kind === "card" && (item.card.reps ?? 0) > 0;
+    const ch = item.kind === "gap" ? item.character : item.card.character;
+    if (!studied && otherDeckWords?.has(ch)) return otherDeckStyle(isDark);
+    return item.kind === "gap" ? tileStyle(undefined, isDark) : tileStyle(scoreMap?.get(item.card.note_id), isDark);
+  };
+
+  const active = pinned ?? hovered;
+  const tooltip = !active ? null : active.kind === "gap" ? (
+    <GapTooltip item={active} words={otherDeckWords?.get(active.character)} />
+  ) : (
+    <Tooltip
+      card={active.card}
+      percentile={scoreMap?.get(active.card.note_id)}
+      words={(active.card.reps ?? 0) > 0 ? undefined : otherDeckWords?.get(active.card.character)}
+    />
+  );
   const tooltipX = pinned ? pinnedPos.x : hoverPos.x;
   const tooltipY = pinned ? pinnedPos.y : hoverPos.y;
 
-  return (
-    <div onMouseMove={handleMouseMove} onMouseLeave={scheduleHide} onClick={() => setPinned(null)}>
-      <div
-        className="grid gap-0.5 sm:gap-1.5 [grid-template-columns:repeat(5,minmax(0,1fr))] sm:[grid-template-columns:repeat(15,minmax(0,1fr))]"
-      >
-        {cards.map((card) => (
+  const renderTiles = (items: GridItem[]) => (
+    <div className="grid gap-0.5 sm:gap-1.5 [grid-template-columns:repeat(5,minmax(0,1fr))] sm:[grid-template-columns:repeat(15,minmax(0,1fr))]">
+      {items.map((item) => (
           <div
-            key={card.note_id}
-            className={tileClass()}
-            style={tileStyle(scoreMap?.get(card.note_id), isDark)}
-            onMouseEnter={() => { cancelHide(); if (!pinned) scheduleShow(card); }}
+            key={item.key}
+            className={`${tileClass()} ${item.kind === "gap" ? (otherDeckWords?.has(item.character) ? "border-dashed opacity-75" : "border-dashed opacity-40") : ""}`}
+            style={tileStyleFor(item)}
+            onMouseEnter={() => { cancelHide(); if (!pinned) scheduleShow(item); }}
             onMouseLeave={() => { cancelShow(); scheduleHide(); }}
-            onClick={(e) => handleTileClick(e, card)}
+            onClick={(e) => handleTileClick(e, item)}
           >
-            <span className="text-sm sm:text-xl leading-none select-none">{card.character}</span>
-            <span className="text-[9px] sm:text-[10px] text-zinc-500 dark:text-zinc-500 mt-0.5 sm:mt-1 tabular-nums">{card.rank}</span>
+            <span className="text-sm sm:text-xl leading-none select-none">{item.kind === "gap" ? item.character : item.card.character}</span>
+            <span className="text-[9px] sm:text-[10px] text-zinc-500 dark:text-zinc-500 mt-0.5 sm:mt-1 tabular-nums">{rankLabel(item)}</span>
           </div>
         ))}
-      </div>
+    </div>
+  );
+
+  return (
+    <div onMouseMove={handleMouseMove} onMouseLeave={scheduleHide} onClick={() => setPinned(null)}>
+      {renderTiles(main)}
+      {extra.length > 0 && (
+        <>
+          <div className="flex items-center gap-3 my-5 text-xs text-zinc-400 dark:text-zinc-500">
+            <span className="flex-1 border-t border-dashed border-zinc-300 dark:border-zinc-700" />
+            Beyond rank {TOP_TABLE.toLocaleString("en-US")}
+            <span className="flex-1 border-t border-dashed border-zinc-300 dark:border-zinc-700" />
+          </div>
+          {renderTiles(extra)}
+        </>
+      )}
+      {rare.length > 0 && (
+        <>
+          <div className="flex items-center gap-3 my-5 text-xs text-zinc-400 dark:text-zinc-500">
+            <span className="flex-1 border-t border-dashed border-zinc-300 dark:border-zinc-700" />
+            Very rare · rank 9,000+
+            <span className="flex-1 border-t border-dashed border-zinc-300 dark:border-zinc-700" />
+          </div>
+          {renderTiles(rare)}
+        </>
+      )}
 
       {pinned && (
         <div className="sm:hidden fixed inset-0 z-40" onClick={() => setPinned(null)} />
       )}
-      {activeCard && (
+      {tooltip && (
         <>
           <div
             className="sm:hidden fixed bottom-4 left-0 right-0 z-50 flex justify-center px-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <Tooltip card={activeCard} percentile={scoreMap?.get(activeCard.note_id)} />
+            {tooltip}
           </div>
           <div
             className={`hidden sm:block fixed z-50 ${pinned ? "" : "pointer-events-none"}`}
@@ -277,7 +418,7 @@ export default function CharacterGrid({
             onMouseMove={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
-            <Tooltip card={activeCard} percentile={scoreMap?.get(activeCard.note_id)} />
+            {tooltip}
           </div>
         </>
       )}

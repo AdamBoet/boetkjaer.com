@@ -1338,15 +1338,29 @@ def refresh_hanzi(limit=None, settings=None):
 # the surname-reading-listed-first bug, cross-reference glosses that need
 # resolving to a real meaning, and component phrasing/meaning quality.
 
-def lookup_at_rank(rank: int) -> dict:
+def _hanzi_lookup(*args: str):
     result = subprocess.run(
-        [NODE_BIN, "tools/hanzi_lookup.js", "--at", str(rank)],
+        [NODE_BIN, "tools/hanzi_lookup.js", *args],
         cwd=ANKI_HANZI_ROOT,
         capture_output=True,
         text=True,
         check=True,
     )
     return json.loads(result.stdout)
+
+
+def lookup_char(char: str) -> dict:
+    return _hanzi_lookup(char)[char]
+
+
+FREQUENCY_FILE = os.path.join(ANKI_HANZI_ROOT, "..", "public", "hanzi-frequency.json")
+
+
+def frequency_list() -> list[dict]:
+    """[{rank, character}] in rank order: Jun Da's ranks, the ones hanzi
+    cards get and the site's Hanzi table shows (tools/build_frequency.py)."""
+    with open(FREQUENCY_FILE, encoding="utf-8") as f:
+        return [{"rank": e["r"], "character": e["c"]} for e in json.load(f)]
 
 
 def build_pronunciation_and_front(definitions: list[dict]) -> tuple[str, str]:
@@ -1478,20 +1492,22 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
     if shortfall == 0:
         return 0, 0, shortfall
 
-    db_ranks = [r["rank"] for r in sb_select_all("hanzi_cards", "select=rank")]
-    rank = max([*db_ranks, 0]) + 1
     existing_chars = {r["character"] for r in sb_select_all("hanzi_cards", "select=character")}
+    queue = hanzi_candidates(existing_chars)
 
     created = failed = 0
     scanned = 0
     attempts_budget = shortfall + 50  # safety valve against a systemic failure looping forever
-    while created < shortfall and scanned < attempts_budget:
+    while created < shortfall and scanned < attempts_budget and scanned < len(queue):
+        char, rank, origin = queue[scanned]
         result = {}
 
-        def do_it(rank=rank, result=result):
-            data = lookup_at_rank(rank)
-            char = data.get("character")
-            if not char or not _CJK_RE.fullmatch(char) or char in existing_chars:
+        def do_it(char=char, rank=rank, result=result):
+            if not _CJK_RE.fullmatch(char) or char in existing_chars:
+                result["skip"] = True
+                return
+            data = lookup_char(char)
+            if data.get("error"):
                 result["skip"] = True
                 return
             # Never fail out on a character the corpus considered common
@@ -1535,15 +1551,49 @@ def replenish_hanzi_new_cards(limit=None, settings=None):
 
         if with_retries(do_it, f"rank {rank}", "hanzi_cards", str(rank)):
             if result.get("skip"):
-                print(f"  rank {rank}: skipped (non-CJK entry or duplicate character)")
+                print(f"  rank {rank} {char!r}: skipped (non-CJK entry, not in corpus or duplicate character)")
             else:
-                print(f"  rank {rank}: created {result['char']!r} (note_id {result['note_id']})")
+                print(f"  rank {rank}: created {result['char']!r} ({origin}, note_id {result['note_id']})")
                 created += 1
         else:
             failed += 1
-        rank += 1
         scanned += 1
     return created, failed, shortfall
+
+
+def hanzi_candidates(existing_chars: set[str]) -> list[tuple[str, int, str]]:
+    """Which characters get a hanzi card next, in order: (char, rank, origin).
+
+    First every character Adam has already met in another deck (random
+    words and 成语, and HSK words he has reviewed at least once: the HSK deck
+    also holds words not started yet) without a hanzi card of its own,
+    lowest rank first,
+    so the hanzi deck fills in what he actually runs into. Then the plain
+    frequency walk from the lowest rank not yet in the deck. Each card keeps
+    its true corpus rank, so the deck stays a gap-free prefix of the
+    frequency list plus filled-in characters further out, and the site shows
+    new cards lowest rank first either way. A character the corpus has no
+    rank for gets no card: rank is what orders the deck."""
+    freq = frequency_list()
+    rank_of = {e["character"]: e["rank"] for e in freq}
+    seen: set[str] = set()
+    for w in sb_select_all("words_phrases", "select=word&source=in.(random_words,idioms)"):
+        seen.update(w["word"] or "")
+    for w in sb_select_all("hsk3_words", "select=word&known=eq.true&reps=gt.0"):
+        seen.update(w["word"] or "")
+    met = sorted(
+        ((c, rank_of[c], "met in another deck") for c in seen if c in rank_of and c not in existing_chars),
+        key=lambda t: t[1],
+    )
+    met_chars = {c for c, _, _ in met}
+    walk = [
+        (e["character"], e["rank"], "frequency order")
+        for e in freq
+        if e["character"] not in existing_chars and e["character"] not in met_chars
+    ]
+    print(f"hanzi_cards: {len(met)} characters met in other decks still lack a hanzi card; "
+          f"next in frequency order is rank {walk[0][1] if walk else '-'}.")
+    return met + walk
 
 
 # --- Screenshot-to-flashcard pipeline (random_words / idioms) -----------

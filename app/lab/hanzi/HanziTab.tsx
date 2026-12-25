@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import CharacterGrid, { LegendSwatches, type HanziCard } from "./CharacterGrid";
+import CharacterGrid, { LegendSwatches, type HanziCard, type FrequencyList, type DeckWord } from "./CharacterGrid";
 import FormulaInfo from "./FormulaInfo";
 import { MasteryCard, type Hsk3Coverage } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
@@ -144,11 +144,13 @@ export default function HanziTab({
   hsk3Coverage,
   stats,
   isDark,
+  otherDeckWords,
 }: {
   cards: HanziCard[];
   hsk3Coverage: Hsk3Coverage;
   stats: Stats;
   isDark: boolean;
+  otherDeckWords?: Map<string, DeckWord[]>;
 }) {
   const [sub, setSub] = useState<"overview" | "characters">("overview");
   const [yearlyGoal, setYearlyGoal] = useState(DEFAULT_YEARLY_GOAL);
@@ -163,6 +165,15 @@ export default function HanziTab({
       .then((r) => r.json())
       .then(setFreq)
       .catch(() => setFreq(null));
+  }, []);
+  // Ranked the way the nightly pipeline ranks hanzi cards (the `hanzi` npm
+  // corpus, not char-frequency.json's list, whose ranks drift by a few).
+  const [top, setTop] = useState<FrequencyList | undefined>(undefined);
+  useEffect(() => {
+    fetch("/hanzi-frequency.json")
+      .then((r) => r.json())
+      .then(setTop)
+      .catch(() => setTop(undefined));
   }, []);
 
   const { updatedAt } = stats;
@@ -233,6 +244,9 @@ export default function HanziTab({
   // Hanzi deck, even if you've never studied that word directly.
   const allHsk3Words = Object.values(hsk3Coverage.levels).flat();
   const knownCharSet = new Set(cards.filter((c) => (c.reps ?? 0) > 0).map((c) => c.character));
+  // Characters in your HSK words, random words and 成语 that you haven't
+  // studied as a hanzi card yet (the blue tiles).
+  const unknownInOtherDecks = otherDeckWords ? [...otherDeckWords.keys()].filter((ch) => !knownCharSet.has(ch)).length : 0;
   const uniqueHskWords = Array.from(new Map(allHsk3Words.map((w) => [w.word, w])).values());
   const unlockedWords = uniqueHskWords.filter((w) => Array.from(w.word).every((ch) => knownCharSet.has(ch)));
   const unlockPct = uniqueHskWords.length > 0 ? Math.round((100 * unlockedWords.length) / uniqueHskWords.length) : 0;
@@ -391,24 +405,32 @@ export default function HanziTab({
       ) : (
         <>
           <div className="flex flex-col sm:flex-row gap-3 items-stretch">
-            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-5 flex flex-col items-center justify-center gap-1.5 flex-1">
-              <span className="text-2xl font-bold tabular-nums">{learnedCount.toLocaleString("da-DK")}</span>
-              <span className="text-xs text-zinc-400 dark:text-zinc-500">characters known</span>
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-5 flex items-center justify-center gap-10 sm:gap-16 flex-1">
+              <div className="flex flex-col items-center gap-1.5">
+                <span className="text-2xl font-bold tabular-nums">{learnedCount.toLocaleString("da-DK")}</span>
+                <span className="text-xs text-zinc-400 dark:text-zinc-500">characters known</span>
+              </div>
+              {otherDeckWords && otherDeckWords.size > 0 && (
+                <div className="flex flex-col items-center gap-1.5">
+                  <span className="text-2xl font-bold tabular-nums text-sky-600 dark:text-sky-400">{unknownInOtherDecks.toLocaleString("da-DK")}</span>
+                  <span className="text-xs text-zinc-400 dark:text-zinc-500">unknown in other decks</span>
+                </div>
+              )}
             </div>
             <MasteryCard score={hanziMastery} isDark={isDark} />
           </div>
 
           <div className="space-y-4">
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">All {learnedCount} characters</h2>
+              <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">{top ? "Characters by frequency" : `All ${learnedCount} characters`}</h2>
               {hasScores && (
                 <div className="flex items-center gap-3 text-xs text-zinc-500">
-                  <LegendSwatches />
+                  <LegendSwatches withOtherDecks={!!otherDeckWords?.size} />
                   <FormulaInfo />
                 </div>
               )}
             </div>
-            <CharacterGrid cards={cards} scoreMap={hasScores ? scoreMap : undefined} />
+            <CharacterGrid cards={cards} scoreMap={hasScores ? scoreMap : undefined} freq={top} otherDeckWords={otherDeckWords} />
           </div>
 
           <p className="text-xs text-zinc-400 dark:text-zinc-600 text-center">Updated {updatedStr}</p>

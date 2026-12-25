@@ -12,6 +12,7 @@
  * Usage:
  *   node hanzi_lookup.js <char1> [char2 ...]   Batch character research
  *   node hanzi_lookup.js --at <rank>           Character at frequency rank N
+ *   node hanzi_lookup.js --frequency-entries   Jun Da's frequency list with readings
  *   node hanzi_lookup.js --verify-ranks        Audit cards/*.json rank tags
  *                                               against the offline corpus
  */
@@ -192,6 +193,38 @@ function modeAt(position) {
   process.stdout.write(JSON.stringify({ position: parseInt(position, 10), ...full }, null, 2) + '\n');
 }
 
+// Raw material for public/hanzi-frequency.json (see build_frequency.py):
+// Jun Da's list (public/char-frequency.json) in order, with this package's
+// readings and glosses. The package's own frequency list is that same list
+// with 990 characters dropped: the traditional forms, but also a few
+// simplified ones (甚 626, 覆 1823, 藉 2615), which shifted every later rank.
+// So the ranks come from Jun Da, and only the traditional-only characters
+// are left out (flagged here as simplified: false).
+function modeFrequencyEntries() {
+  const jd = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'char-frequency.json'), 'utf8'));
+  const out = jd.map(({ c }, i) => {
+    const listed = hanzi.getCharacterFrequency(c);
+    // Asked for a traditional form, the package answers with its simplified
+    // character's entry (這 -> 这), so only an entry for this very character counts.
+    if (listed && listed.character === c) {
+      return { rank: i + 1, character: c, simplified: true, pinyin: listed.pinyin, meaning: listed.meaning };
+    }
+    // Kept only if some dictionary entry has it as its own simplified form
+    // (甚, 覆, 藉), not only as the traditional form of another (這 -> 这).
+    const own = (hanzi.definitionLookup(c) || []).filter((d) => d.simplified === c);
+    const common = own.filter((d) => !/^[A-Z]/.test(d.pinyin));
+    const defs = common.length ? common : own;
+    return {
+      rank: i + 1,
+      character: c,
+      simplified: defs.length > 0,
+      pinyin: defs.map((d) => d.pinyin).join('/'),
+      meaning: defs.map((d) => d.definition).join(', '),
+    };
+  });
+  process.stdout.write(JSON.stringify(out) + '\n');
+}
+
 function modeVerifyRanks() {
   const cardsDir = path.join(__dirname, '..', 'cards');
   const files = fs.readdirSync(cardsDir).filter((f) => /^\d+_.+\.json$/.test(f));
@@ -216,12 +249,17 @@ function main() {
   const args = process.argv.slice(2);
 
   if (args.length === 0) {
-    console.error('Usage: node hanzi_lookup.js <char1> [char2 ...] | --at <rank> | --verify-ranks');
+    console.error('Usage: node hanzi_lookup.js <char1> [char2 ...] | --at <rank> | --frequency-entries | --verify-ranks');
     process.exit(1);
   }
 
   if (args[0] === '--verify-ranks') {
     modeVerifyRanks();
+    return;
+  }
+
+  if (args[0] === '--frequency-entries') {
+    modeFrequencyEntries();
     return;
   }
 
