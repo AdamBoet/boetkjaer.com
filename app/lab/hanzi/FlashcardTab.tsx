@@ -346,6 +346,12 @@ function deleteReviewLog(source: DeckKey, dbId: number | string, reviewId: numbe
   }).catch(() => {});
 }
 
+// Decks whose overview screen has a screenshot upload button. They must stay
+// openable with nothing left to review, or the uploads can't be reached.
+const UPLOAD_DECKS = ["random_words", "idioms"] as const;
+type UploadDeck = (typeof UPLOAD_DECKS)[number];
+const hasUploads = (key: DeckKey): key is UploadDeck => (UPLOAD_DECKS as readonly DeckKey[]).includes(key);
+
 interface DeckCounts {
   key: DeckKey;
   label: string;
@@ -739,13 +745,14 @@ function DeckMenu({
         // only disable once newCount/dueCount have actually loaded.
         const notYetKnown = d.newCount == null || d.dueCount == null;
         const total = (d.newCount ?? 0) + d.learnCount + (d.dueCount ?? 0);
+        const finished = !notYetKnown && total === 0;
         return (
           <div key={d.key} className="relative border-b border-zinc-100 dark:border-zinc-800 last:border-b-0 group">
             <div className="w-full grid grid-cols-[1fr_36px_36px_36px_28px] sm:grid-cols-[minmax(240px,auto)_68px_68px_68px_32px] items-center gap-2 sm:gap-3 px-3 sm:px-5 py-3.5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
               <button
                 onClick={() => onSelect(d.key)}
-                disabled={!notYetKnown && total === 0}
-                className="pl-[18px] text-left text-sm text-zinc-800 dark:text-zinc-100 disabled:cursor-default disabled:opacity-60 hover:underline"
+                disabled={finished && !hasUploads(d.key)}
+                className={`pl-[18px] text-left text-sm text-zinc-800 dark:text-zinc-100 disabled:cursor-default hover:underline ${finished ? "opacity-60" : ""}`}
               >
                 {d.label}
               </button>
@@ -2648,6 +2655,7 @@ export default function FlashcardTab({
 
   if (overviewFor && !selectedDeck) {
     const d = decks.find((deck) => deck.key === overviewFor);
+    const finished = d?.newCount === 0 && d.learnCount === 0 && d.dueCount === 0;
     return (
       <div className="fixed inset-0 z-30 flex flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950 px-4 sm:px-8 pt-4 sm:pt-8">
         <div className="w-full shrink-0">
@@ -2674,14 +2682,17 @@ export default function FlashcardTab({
               <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-500">{d?.dueCount ?? ""}</span>
             </p>
           </div>
-          <button
-            onClick={() => setSelectedDeck(overviewFor)}
-            className="rounded-lg bg-zinc-800 dark:bg-zinc-200 px-6 py-2.5 text-sm font-medium text-white dark:text-zinc-900"
-          >
-            Study Now
-          </button>
-          {overviewFor === "random_words" && <ScreenshotUploadButton targetSource="random_words" />}
-          {overviewFor === "idioms" && <ScreenshotUploadButton targetSource="idioms" />}
+          {finished ? (
+            <p className="text-sm font-medium text-emerald-600 dark:text-emerald-500">All caught up!</p>
+          ) : (
+            <button
+              onClick={() => setSelectedDeck(overviewFor)}
+              className="rounded-lg bg-zinc-800 dark:bg-zinc-200 px-6 py-2.5 text-sm font-medium text-white dark:text-zinc-900"
+            >
+              Study Now
+            </button>
+          )}
+          {hasUploads(overviewFor) && <ScreenshotUploadButton key={overviewFor} targetSource={overviewFor} />}
         </div>
       </div>
     );
