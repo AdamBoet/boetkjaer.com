@@ -346,8 +346,7 @@ function deleteReviewLog(source: DeckKey, dbId: number | string, reviewId: numbe
   }).catch(() => {});
 }
 
-// Decks whose overview screen has a screenshot upload button. They must stay
-// openable with nothing left to review, or the uploads can't be reached.
+// Decks whose overview screen has a screenshot upload button.
 const UPLOAD_DECKS = ["random_words", "idioms"] as const;
 type UploadDeck = (typeof UPLOAD_DECKS)[number];
 const hasUploads = (key: DeckKey): key is UploadDeck => (UPLOAD_DECKS as readonly DeckKey[]).includes(key);
@@ -751,8 +750,7 @@ function DeckMenu({
             <div className="w-full grid grid-cols-[1fr_36px_36px_36px_28px] sm:grid-cols-[minmax(240px,auto)_68px_68px_68px_32px] items-center gap-2 sm:gap-3 px-3 sm:px-5 py-3.5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
               <button
                 onClick={() => onSelect(d.key)}
-                disabled={finished && !hasUploads(d.key)}
-                className={`pl-[18px] text-left text-sm text-zinc-800 dark:text-zinc-100 disabled:cursor-default hover:underline ${finished ? "opacity-60" : ""}`}
+                className={`pl-[18px] text-left text-sm text-zinc-800 dark:text-zinc-100 hover:underline ${finished ? "opacity-60" : ""}`}
               >
                 {d.label}
               </button>
