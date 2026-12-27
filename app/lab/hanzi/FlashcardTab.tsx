@@ -8,6 +8,7 @@ import { cardDueDiff, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
+import { preloadStrokeData } from "./stroke-data";
 import { TrackpadModeProvider, useTrackpadModeContext } from "./TrackpadModeContext";
 import { hotkeyAction } from "./hotkeys";
 import { GridPrefProvider, useGridPref } from "./GridPrefContext";
@@ -1769,6 +1770,17 @@ function ReviewSession({
       }
     }
   }, [queue, prefetchedUrls, prefetchedWordLookups]);
+
+  // Stroke data for the upcoming writing cards, further ahead than the audio
+  // above: the files are tiny, and without them the box can't be drawn in.
+  // Runs again on reconnect to pick up whatever failed while offline.
+  useEffect(() => {
+    const preload = () =>
+      preloadStrokeData(queue.filter((c) => c.source === "hanzi").slice(0, 15).map((c) => c.front));
+    preload();
+    window.addEventListener("online", preload);
+    return () => window.removeEventListener("online", preload);
+  }, [queue]);
 
 
 

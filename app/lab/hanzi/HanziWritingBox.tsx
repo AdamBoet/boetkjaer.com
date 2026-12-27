@@ -5,6 +5,7 @@ import HanziWriter from "hanzi-writer";
 import { useTrackpadModeContext, TRACKPAD_CHANGED_EVENT } from "./TrackpadModeContext";
 import { useGridPref } from "./GridPrefContext";
 import { hotkeyAction } from "./hotkeys";
+import { loadStrokeData } from "./stroke-data";
 
 // hanzi-writer runs colors through its own color-math (for animations etc.)
 // and can't parse the CSS "currentColor" keyword — passing it as a color
@@ -34,6 +35,10 @@ export function isDarkMode(): boolean {
 
 const TRACKPAD_MODE_KEY = "hanziTrackpadMode";
 const CANVAS_SIZE = 280;
+// Stroke data that's already saved arrives within a few ms — only mention
+// loading if it takes longer than this, so the text doesn't flicker.
+const LOADING_TEXT_DELAY_MS = 250;
+const RETRY_DELAY_MS = 3000;
 
 // Writing-box background — themed with plain Tailwind classes (not an inline
 // style) so it responds to the site's dark-mode class automatically. The
@@ -255,10 +260,6 @@ export default function HanziWritingBox({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const writerRef = useRef<HanziWriter | null>(null);
-  // Set right after (re)creating/updating writerRef — tells the outline-sync
-  // effect below to skip its very next run, since create()/setCharacter()
-  // already applied the correct initial outline state itself.
-  const justInitializedRef = useRef(false);
   // Reference box: a second, independent HanziWriter instance that just
   // continuously loops the correct stroke-order animation, never in quiz
   // mode — purely a "here's how it's actually drawn" demo alongside the
@@ -274,7 +275,9 @@ export default function HanziWritingBox({
   const [isDone, setIsDone] = useState(false);
   const [mistakeFlash, setMistakeFlash] = useState(false);
   const mistakeFlashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  // The box can't register any drawing until this is "ready".
+  const [loadState, setLoadState] = useState<"pending" | "loading" | "ready" | "error">("pending");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [trackpadMode, setTrackpadMode] = useState(false);
   const [locked, setLocked] = useState(false);
   const trackpadModeRef = useRef(trackpadMode);
@@ -287,6 +290,10 @@ export default function HanziWritingBox({
   // whatever onComplete reference existed the last time that effect ran.
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  // The writer is created after an async load, by which time the card may
+  // already have been flipped.
+  const traceOutlineRef = useRef(traceOutline);
+  traceOutlineRef.current = traceOutline;
 
   // On phones there's no room for a separate reference box (and precise
   // pixel-matching is less the point there anyway) — fall back to a single
@@ -600,7 +607,6 @@ export default function HanziWritingBox({
   function startQuiz(writer: HanziWriter) {
     setDoneFlash(false);
     setIsDone(false);
-    setLoadError(false);
     strokeActive.current = false;
     quizReadyRef.current = false;
     virtualPos.current = { x: CANVAS_SIZE / 2, y: CANVAS_SIZE / 2 };
@@ -659,6 +665,7 @@ export default function HanziWritingBox({
         const start = expectedNextStrokeStart(writer);
         if (start) virtualPos.current = start;
         quizReadyRef.current = true;
+        setLoadState("ready");
         // hanzi-writer's quiz always reveals its own clean stroke render
         // here regardless of showCharacter. When there's a separate
         // reference box (showReference), that box is the answer key, so
@@ -674,9 +681,52 @@ export default function HanziWritingBox({
 
   useEffect(() => {
     if (!targetRef.current || !character) return;
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const loadingTextTimer = setTimeout(
+      () => setLoadState((state) => (state === "pending" ? "loading" : state)),
+      LOADING_TEXT_DELAY_MS
+    );
+    setLoadState((state) => (state === "ready" ? "pending" : state));
+    quizReadyRef.current = false;
+    writerRef.current?.cancelQuiz();
+
+    // The writer is only created once its data is in hand: hanzi-writer
+    // throws from every later call (e.g. showOutline on a card flip) if its
+    // own load failed.
+    loadStrokeData(character).then(
+      () => {
+        if (!cancelled) initWriter();
+      },
+      () => {
+        if (cancelled) return;
+        setLoadState("error");
+        retryTimer = setTimeout(() => setLoadAttempt((n) => n + 1), RETRY_DELAY_MS);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      clearTimeout(loadingTextTimer);
+      clearTimeout(retryTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [character, loadAttempt]);
+
+  // Don't wait out the retry delay when the connection comes back.
+  useEffect(() => {
+    if (loadState !== "error") return;
+    const retry = () => setLoadAttempt((n) => n + 1);
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [loadState]);
+
+  function initWriter() {
+    if (!targetRef.current) return;
 
     if (!writerRef.current) {
       writerRef.current = HanziWriter.create(targetRef.current, character, {
+        charDataLoader: loadStrokeData,
         width: 280,
         height: 280,
         padding: 12,
@@ -689,8 +739,8 @@ export default function HanziWritingBox({
         // entirely (showReference=false), in which case the outline would be
         // the only way to see the character early.
         showOutline: isMobileRef.current
-          ? traceOutline || (showReference && helpSettingsRef.current.showOutline)
-          : traceOutline,
+          ? traceOutlineRef.current || (showReference && helpSettingsRef.current.showOutline)
+          : traceOutlineRef.current,
         showCharacter: false,
         // strokeColor/highlightColor matter on mobile, where this box's own
         // official-stroke reveal isn't suppressed (see hideOfficialStrokes
@@ -701,26 +751,15 @@ export default function HanziWritingBox({
           ? { strokeColor: DARK_STROKE_COLOR, outlineColor: DARK_OUTLINE_COLOR, highlightColor: DARK_STROKE_COLOR }
           : {}),
         // Distinct from the reference box's gray so it's unmistakably the
-        // user's own ink, never the hidden "official" stroke layer. Left
-        // out entirely (not just `undefined`) on mobile so hanzi-writer's
-        // own default color option applies instead.
-        ...(isMobileRef.current ? {} : { drawingColor: "#2563eb" }),
-        onLoadCharDataError: () => setLoadError(true),
+        // user's own ink, never the hidden "official" stroke layer.
+        drawingColor: "#2563eb",
       });
     } else {
-      writerRef.current.setCharacter(character).catch(() => setLoadError(true));
+      writerRef.current.setCharacter(character);
     }
 
     startQuiz(writerRef.current);
-    // The create()/setCharacter() call above already applied the correct
-    // initial showOutline state — tell the outline-sync effect below to
-    // skip its very next run so it doesn't call showOutline()/hideOutline()
-    // on a writer whose character data may not have finished loading yet
-    // (observed to permanently blank the box for a brand-new card, where
-    // traceOutline is already true on first mount).
-    justInitializedRef.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character]);
+  }
 
   // Keeps the trace-over outline in sync with the `traceOutline` prop on an
   // already-mounted writer (e.g. the box staying up across a card flip) —
@@ -728,10 +767,6 @@ export default function HanziWritingBox({
   // change, so a later prop flip needs this live call to actually show/hide
   // the background character.
   useEffect(() => {
-    if (justInitializedRef.current) {
-      justInitializedRef.current = false;
-      return;
-    }
     const writer = writerRef.current;
     if (!writer) return;
     if (traceOutline) writer.showOutline();
@@ -743,11 +778,12 @@ export default function HanziWritingBox({
   // in the interactive box (see the onCorrectStroke handler in startQuiz).
   // Not used at all on mobile, where there's just the one combined box.
   useEffect(() => {
-    if (isMobile || !showReference) return;
+    if (isMobile || !showReference || loadState !== "ready") return;
     if (!referenceTargetRef.current || !character) return;
 
     if (!referenceWriterRef.current) {
       referenceWriterRef.current = HanziWriter.create(referenceTargetRef.current, character, {
+        charDataLoader: loadStrokeData,
         width: 280,
         height: 280,
         padding: 12,
@@ -771,7 +807,7 @@ export default function HanziWritingBox({
         resetReferenceStrokes(referenceWriterRef.current);
       });
     }
-  }, [character, isMobile, showReference]);
+  }, [character, isMobile, showReference, loadState]);
 
   // Manually flash the hint stroke for whatever stroke is currently expected,
   // independent of the "N mistakes before hint" auto-trigger.
@@ -814,13 +850,21 @@ export default function HanziWritingBox({
                     ? "border-emerald-400 ring-4 ring-emerald-500/60 shadow-[0_0_25px_6px_rgba(16,185,129,0.55)]"
                     : mistakeFlash
                     ? "border-red-400 ring-4 ring-red-500/50 shadow-[0_0_25px_6px_rgba(239,68,68,0.45)]"
-                    : locked && !isDone
+                    : locked && !isDone && loadState === "ready"
                     ? "cursor-none border-blue-400 ring-4 ring-blue-500/60 shadow-[0_0_25px_6px_rgba(59,130,246,0.55)]"
                     : "border-zinc-200 dark:border-zinc-800"
                 }`}
                 style={{ width: 280, height: 280 }}
               >
                 <div ref={targetRef} className="absolute inset-0" style={{ width: 280, height: 280 }} />
+                {loadState === "loading" && (
+                  <p
+                    role="status"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-zinc-500 dark:text-zinc-400"
+                  >
+                    Loading strokes…
+                  </p>
+                )}
               </div>
             </div>
 
@@ -878,9 +922,18 @@ export default function HanziWritingBox({
           )}
         </div>
 
-        {loadError && (
-          <div className="flex items-center justify-center gap-3 text-xs text-zinc-500">
-            <span className="text-red-500">Couldn&apos;t load stroke data for this character</span>
+        {loadState === "error" && (
+          <div role="alert" className="flex items-center justify-center gap-3 text-xs text-zinc-500">
+            <span className="text-red-500">Couldn&apos;t load the strokes, trying again…</span>
+            <button
+              onClick={() => {
+                setLoadState("loading");
+                setLoadAttempt((n) => n + 1);
+              }}
+              className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 font-medium text-zinc-600 dark:text-zinc-300"
+            >
+              Retry
+            </button>
           </div>
         )}
       </div>
