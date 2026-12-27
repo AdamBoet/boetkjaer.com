@@ -1,9 +1,9 @@
 // Launch splash. Opening the home-screen app used to show a black screen until
 // the server had answered. On a phone, a page load under /lab is now answered
 // at once with splash() below, while the real page is already being fetched. When
-// the server has answered, the splash navigates to the same URL, which gets that
-// fetched response. On the way out it is sliced in two and the halves slide apart
-// over the app (a view transition; that half of it is in app/globals.css).
+// the page has been downloaded and the logo has finished, the splash navigates to
+// the same URL and gets that page. The logo stays on top of it until the app is
+// running, then the screen is sliced in two and slides away (lib/splash.ts).
 const SPLASH_WINDOW_MS = 10_000;
 const isPhone = /iPhone|iPad|iPod|Android/.test(self.navigator.userAgent);
 let lastSplash = 0;
@@ -32,9 +32,10 @@ self.addEventListener("fetch", (event) => {
   // redirect: manual, so a redirect (e.g. to /login) is followed by the
   // browser and the address stays right.
   const response = fetch(url.href, { credentials: "same-origin", redirect: "manual", headers: { Accept: "text/html" } });
-  response.catch(() => {}); // reported by the second navigation
-  pending = { url: url.href, response };
-  event.waitUntil(response.catch(() => {}));
+  // Headers come long before the end of a big page, so read a copy to the end.
+  const downloaded = response.then((r) => r.clone().arrayBuffer()).catch(() => {});
+  pending = { url: url.href, response, downloaded }; // errors show on the second navigation
+  event.waitUntil(downloaded);
   event.respondWith(html(splash(mark)));
 });
 
@@ -42,7 +43,7 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data !== "splash-ready?") return;
   event.waitUntil(
-    Promise.resolve(pending?.response).catch(() => {}).then(() => {
+    Promise.resolve(pending?.downloaded).then(() => {
       lastSplash = Date.now(); // a slow server must not lead to a second splash
       event.ports[0].postMessage("ready");
     })
@@ -54,16 +55,16 @@ function html(body, status = 200) {
 }
 
 const HEAD = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0a0a0a"><title>Bøtkjær Labs</title>
 <style>
-@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto } }
-:root { --ink: #f5f5ef; --bg: #0a0a0a; --out: cubic-bezier(.16,1,.3,1) }
+/* .screen: the copy that lib/splash.ts keeps on top of the app. */
+:root, .screen { --ink: #f5f5ef; --bg: #0a0a0a; --out: cubic-bezier(.16,1,.3,1) }
 * { margin: 0; box-sizing: border-box }
 html, body { height: 100%; background: var(--bg); color: var(--ink); overflow: hidden }
-body { display: grid; place-items: center; font: italic 700 min(14.5vw, 92px)/1 "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none }
+body, .screen { display: grid; place-items: center; color: var(--ink); font: italic 700 min(14.5vw, 92px)/1 "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none }
 .mark { position: relative }
 /* It opens on a big O alone in the centre, which shrinks as the word opens. */
 .word { display: flex; letter-spacing: -.02em; animation: shrink .7s .68s var(--out) both }
@@ -111,14 +112,15 @@ body { display: grid; place-items: center; font: italic 700 min(14.5vw, 92px)/1 
 .lab-zh { display: flex; justify-content: center; gap: .18em; margin-top: 26px; font: italic 600 min(6.6vw, 32px)/1 "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif }
 .lab-zh b { font-weight: inherit; animation: rise .5s var(--out) both }
 .lab-zh b:nth-child(1) { animation-delay: .92s } .lab-zh b:nth-child(2) { animation-delay: .99s } .lab-zh b:nth-child(3) { animation-delay: 1.06s }
-/* The exit: a cut across the whole screen, then two halves (see the script). */
-.slice { position: fixed; width: 300vmax; height: 7px; margin: -3.5px 0 0 -150vmax; background: var(--ink); transform: rotate(-43deg) }
-.half { position: fixed; left: 0; top: 0; width: 100%; height: 100% }
-.half > div { height: 100%; display: grid; place-items: center; background: var(--bg) }
+.screen { position: absolute; inset: 0; overflow: hidden; background: var(--bg) }
+.slice { position: absolute; width: 300vmax; height: 7px; margin: -3.5px 0 0 -150vmax; background: var(--ink); transform: rotate(-43deg) }
+/* .wait: logo in place, only the waiting loop runs. */
+.wait .word, .wait .side, .wait .o b, .wait .cut i, .wait .labs b, .wait .bao, .wait .bao g, .wait .lab-zh b { animation: none }
+.wait .spin, .wait .bao path { animation-delay: .15s }
 /* Background-coloured text: browsers hold back the first frame until there is
    some text in it, and the animation itself opens on an empty screen. */
 .first { position: fixed; z-index: -1; top: 50%; color: var(--bg); font-size: 16px }
-.note { position: fixed; inset: auto 0 calc(env(safe-area-inset-bottom) + 48px); text-align: center; font: 400 14px/1.5 -apple-system, system-ui, sans-serif; color: #a1a1aa }
+.note { position: fixed; inset: auto 0 48px; text-align: center; font: 400 14px/1.5 -apple-system, system-ui, sans-serif; color: #a1a1aa }
 .slow { animation: rise .4s 8s both }
 button { margin-top: 12px; padding: 10px 20px; border: 1px solid #3f3f46; border-radius: 10px; background: none; color: var(--ink); font: 500 14px -apple-system, system-ui, sans-serif }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
@@ -154,56 +156,23 @@ const HANZI_MARK = `<div role="img" aria-label="暴实验室"><svg class="bao hu
   return `<g style="--i:${i};--fx:${fx}px;--fy:${fy}px"><path style="--bx:${Math.round(x * 0.75)}px;--by:${Math.round(y * 0.75)}px;--br:${(i % 2 ? 1 : -1) * (6 + (i % 4) * 4)}deg" d="${d}"/></g>`;
 }).join("")}</svg><div class="lab-zh" aria-hidden="true"><b>实</b><b>验</b><b>室</b></div></div>`;
 
-const splash = (mark) => `${HEAD}<body><p class="first" aria-hidden="true">Bøtkjær Labs</p>${mark}<p class="note slow">Slow connection, still loading…</p>
+const splash = (mark) => `${HEAD}<body><p class="first" aria-hidden="true">Bøtkjær Labs</p><div class="logo">${mark}</div><p class="note slow">Slow connection, still loading…</p>
 <script>
 (function () {
-  var CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // Long enough for the logo to finish. The real page is loading meanwhile.
-  var MIN_MS = CALM ? 200 : 1350;
-  var body = document.body, cut;
+  var calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var wait = function (ms) { return new Promise(function (done) { setTimeout(done, ms); }); };
 
   function go(direct) {
-    try { sessionStorage.setItem("splashAt", Date.now()); } catch (e) {}
+    try {
+      sessionStorage.setItem("splashAt", Date.now());
+      if (!direct && !calm) sessionStorage.setItem("splash", JSON.stringify({
+        at: Date.now(),
+        css: document.querySelector("style").textContent,
+        html: document.querySelector(".logo").outerHTML
+      }));
+    } catch (e) {}
     location.replace(location.pathname + (direct ? "?app" : "") + location.hash);
   }
-
-  // Bring the waiting loop to rest and cut across the screen, through the logo.
-  function slice() {
-    var hub = document.querySelector(".hub").getBoundingClientRect();
-    cut = { x: hub.left + hub.width / 2, y: hub.top + hub.height / 2 };
-    var moving = [].map.call(document.querySelectorAll(".spin, .bao path"), function (el) {
-      return [el, getComputedStyle(el).transform];
-    });
-    body.classList.add("still");
-    moving.forEach(function (m) {
-      m[0].animate([{ transform: m[1] }, { transform: "none" }], { duration: 150, easing: "ease-out" });
-    });
-    var line = document.createElement("div");
-    line.className = "slice";
-    line.style.left = cut.x + "px";
-    line.style.top = cut.y + "px";
-    body.appendChild(line);
-    line.animate([{ transform: "rotate(-43deg) scaleX(0)" }, { transform: "rotate(-43deg) scaleX(1)" }], { duration: 240, easing: "cubic-bezier(.6,0,.4,1)" });
-  }
-
-  // Two copies of the screen, one on each side of the cut. The browser takes
-  // pictures of them and globals.css slides those apart over the new page.
-  function split() {
-    var far = 4000, a = (-43 * Math.PI) / 180, dx = Math.cos(a) * far, dy = Math.sin(a) * far;
-    var content = body.innerHTML;
-    body.innerHTML = "";
-    [1, -1].forEach(function (side, i) {
-      var pts = [[-dx, -dy], [dx, dy], [dx + side * dy, dy - side * dx], [-dx + side * dy, -dy - side * dx]];
-      var half = document.createElement("div"), inner = document.createElement("div");
-      half.className = "half";
-      half.style.viewTransitionName = i ? "splash-lower" : "splash-upper";
-      inner.innerHTML = content;
-      inner.style.clipPath = "polygon(" + pts.map(function (p) { return cut.x + p[0] + "px " + (cut.y + p[1]) + "px"; }).join() + ")";
-      half.appendChild(inner);
-      body.appendChild(half);
-    });
-  }
-  addEventListener("pageswap", function (e) { if (e.viewTransition && cut) split(); });
 
   // Never loop: a second splash right after the first means the worker lost
   // track, and a query string always goes straight to the network.
@@ -219,11 +188,20 @@ const splash = (mark) => `${HEAD}<body><p class="first" aria-hidden="true">Bøtk
     worker.postMessage("splash-ready?", [channel.port2]);
     setTimeout(done, 20000); // the worker was stopped: load the page the normal way
   });
-  var shown = new Promise(function (done) { setTimeout(done, MIN_MS); });
+  // Follow the animations themselves, not a clock: on a phone they can start
+  // well after this script. Loops and the slow-connection note don't count.
+  var shown = calm ? wait(200) : Promise.race([wait(5000), Promise.all(
+    document.getAnimations().filter(function (a) {
+      return a.effect.getComputedTiming().endTime !== Infinity && !a.effect.target.closest(".slow");
+    }).map(function (a) { return a.finished; })
+  )]);
   Promise.all([ready, shown]).then(function () {
-    if (CALM) return go();
-    slice();
-    setTimeout(go, 200);
+    if (calm) return go();
+    // Bring the waiting loop to rest, so the logo looks the same on both pages.
+    var moving = [].map.call(document.querySelectorAll(".spin, .bao path"), function (el) { return [el, getComputedStyle(el).transform]; });
+    document.body.classList.add("still");
+    moving.forEach(function (m) { m[0].animate([{ transform: m[1] }, { transform: "none" }], { duration: 150, easing: "ease-out" }); });
+    setTimeout(go, 160);
   });
 })();
 </script></body></html>`;

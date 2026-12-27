@@ -3,36 +3,6 @@
 /* Enable class-based dark mode */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Launch splash (public/sw.js) -> app: the splash is sliced in two and the
-   halves slide up and down off the page. Other full page loads just switch. */
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-  ::view-transition {
-    pointer-events: none;
-  }
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none;
-  }
-  ::view-transition-old(splash-upper),
-  ::view-transition-old(splash-lower) {
-    animation: splash-apart 750ms cubic-bezier(0.7, 0, 0.3, 1) both;
-  }
-  ::view-transition-old(splash-upper) {
-    --apart: -100%;
-  }
-  ::view-transition-old(splash-lower) {
-    --apart: 100%;
-  }
-}
-@keyframes splash-apart {
-  to {
-    transform: translateY(var(--apart));
-  }
-}
-
 /* Flashcard reveal: back content slides up + fades in as the card flips. */
 @keyframes card-reveal-in {
   from {

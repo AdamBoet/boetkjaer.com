@@ -2,12 +2,13 @@
 import { useEffect } from "react";
 import { ThemeProvider } from "next-themes";
 import { recordLaunchPath, syncPushSubscription } from "@/lib/push-client";
-import { registerSplash } from "@/lib/splash";
+import { openSplash, registerSplash } from "@/lib/splash";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     recordLaunchPath();
     registerSplash();
+    openSplash();
     syncPushSubscription().catch(() => {});
   }, []);
 
