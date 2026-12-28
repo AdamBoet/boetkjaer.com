@@ -29,7 +29,7 @@ export interface HanziCard {
   easy_streak?: number | null;
 }
 
-// score 0 = easiest (green) .. 0.45 and up = hardest (red), see card-utils
+// score 0 = easiest (green) .. 0.6 and up = hardest (red), see card-utils
 // hue: 120 (green) → 60 (yellow) → 0 (red)
 export function tileClass(): string {
   return "flex flex-col items-center justify-center rounded-md sm:rounded-lg border cursor-default py-1 px-0.5 sm:py-2.5 sm:px-1 transition-transform hover:scale-125 hover:z-10";

@@ -38,26 +38,26 @@ export default function FormulaInfo() {
           <p className="text-base font-semibold">Difficulty score</p>
 
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            0 is memorized, 100 hardest. A card starts at 20, and every grade moves its score on from where it was.
+            0 is memorized, 100 hardest. A card starts at 25, and every grade moves its score on from where it was.
           </p>
 
           <div className="space-y-4 text-sm">
             <div className="space-y-2.5">
-              <Math tex="\text{Easy} = \text{score} \cdot 0.72^{\,w}" />
-              <Math tex="\text{Good} = \text{score} \cdot 0.87^{\,w}" />
+              <Math tex="\text{Easy} = \text{score} \cdot 0.75^{\,w}" />
+              <Math tex="\text{Good} = \text{score} \cdot 0.9^{\,w}" />
               <Math tex="\text{Hard} = \text{score} \cdot 0.97^{\,w}" />
               <p className="text-xs text-zinc-500">Remembering lowers the score, Easy about twice as much as Good.</p>
             </div>
 
             <div className="space-y-2.5">
-              <Math tex="w = 0.4 + 0.6 \left(\dfrac{\text{interval}}{30}\right)^{0.7}" />
-              <p className="text-xs text-zinc-500">Remembering after a long interval counts more. While relearning a forgotten card, w is 0.4. Each Easy in a row makes the next Easy count 50% more, up to 2.5 times.</p>
+              <Math tex="w = 0.2 + 0.6 \left(\dfrac{\text{interval}}{30}\right)^{0.7}" />
+              <p className="text-xs text-zinc-500">Remembering after a long interval counts more. While relearning a forgotten card, w is 0.2. Each Easy in a row makes the next Easy count 50% more, up to 2.5 times.</p>
             </div>
 
             <div className="space-y-2.5">
-              <Math tex="\text{Again} = \text{score} + 0.12\,(100 - \text{score})\,(1 - 0.6\,k)" />
+              <Math tex="\text{Again} = \text{score} + 0.13\,(100 - \text{score})\,(1 - 0.6\,k)" />
               <p className="text-xs text-zinc-500">
-                Forgetting raises it. k goes from 0 to 1 for an easy card with many remembered reviews, which raises it by less.
+                Forgetting raises it. k goes from 0 to 1 for a card with many reviews and few lapses, which raises it by less.
               </p>
             </div>
           </div>

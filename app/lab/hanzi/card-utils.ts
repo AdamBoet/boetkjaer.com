@@ -39,11 +39,11 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
 // the card: every grade moves it on from where it was, so it remembers which
 // buttons were pressed. scripts/backfill-difficulty.mts rebuilds it from the
 // review log with the same function.
-export const START_DIFFICULTY = 0.2;
-const KEEPS = { hard: 0.97, good: 0.87, easy: 0.72 }; // share of the score left after a grade
-const RELEARN_WEIGHT = 0.4;
+export const START_DIFFICULTY = 0.25;
+const KEEPS = { hard: 0.97, good: 0.9, easy: 0.75 }; // share of the score left after a grade
+const MIN_WEIGHT = 0.2; // of a remembered review minutes or a day after the last
 const STREAK_BONUS = 0.5; // extra weight per Easy in a row before this one, for up to 3
-const LAPSE = 0.12; // share of the way to 1 a forgotten review adds
+const LAPSE = 0.13; // share of the way to 1 a forgotten review adds
 
 type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null; difficulty?: number | null; easy_streak?: number | null };
 
@@ -56,16 +56,19 @@ export function nextDifficulty(card: Studied, grade: "again" | "hard" | "good" |
   if (card.type !== 2) {
     // Learning and relearning repeat a card within minutes: failing again
     // there says nothing new, and passing only counts for a little.
-    return grade === "good" || grade === "easy" ? d * KEEPS[grade] ** RELEARN_WEIGHT : d;
+    return grade === "good" || grade === "easy" ? d * KEEPS[grade] ** MIN_WEIGHT : d;
   }
   if (grade === "again") {
-    // Raises an easy card with many remembered reviews by less.
-    const remembered = Math.max(0, (card.reps ?? 0) - (card.lapses ?? 0));
-    const known = (remembered / (remembered + 8)) * (1 - d);
+    // Raises a card with many reviews and few lapses by less. A quarter or
+    // more forgotten gets no such protection.
+    const reps = card.reps ?? 0;
+    const lapses = card.lapses ?? 0;
+    const remembered = Math.max(0, reps - lapses);
+    const known = (remembered / (remembered + 8)) * Math.max(0, 1 - lapses / Math.max(reps, 1) / 0.25);
     return d + (1 - d) * LAPSE * (1 - 0.6 * known);
   }
   // Remembering after a long interval says more than after a short one.
-  const weight = 0.4 + 0.6 * (Math.max(0, card.interval ?? 0) / 30) ** 0.7;
+  const weight = MIN_WEIGHT + 0.6 * (Math.max(0, card.interval ?? 0) / 30) ** 0.7;
   const streak = grade === "easy" ? 1 + STREAK_BONUS * Math.min(card.easy_streak ?? 0, 3) : 1;
   return d * KEEPS[grade] ** (weight * streak);
 }
@@ -87,10 +90,10 @@ export function masteryOf(scores: Map<unknown, number>): number | null {
 }
 
 export function difficultyLabel(score: number): string {
-  return score < 0.12 ? "Easy" : score < 0.24 ? "Average" : score < 0.36 ? "Hard" : "Very hard";
+  return score < 0.2 ? "Easy" : score < 0.35 ? "Average" : score < 0.5 ? "Hard" : "Very hard";
 }
 
-// Green (easy) .. red. Fully red from 45: hardly any card scores higher.
+// Green (easy) .. red. Fully red from 60: hardly any card scores higher.
 export function difficultyHue(score: number): number {
-  return Math.round(120 * (1 - Math.min(score / 0.45, 1)));
+  return Math.round(120 * (1 - Math.min(score / 0.6, 1)));
 }
