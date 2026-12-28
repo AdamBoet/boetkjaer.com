@@ -39,7 +39,7 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
 // the card: every grade moves it on from where it was, so it remembers which
 // buttons were pressed. scripts/backfill-difficulty.mts rebuilds it from the
 // review log with the same function.
-export const START_DIFFICULTY = 0.5;
+export const START_DIFFICULTY = 0.2;
 const KEEPS = { hard: 0.97, good: 0.87, easy: 0.72 }; // share of the score left after a grade
 const RELEARN_WEIGHT = 0.4;
 const STREAK_BONUS = 0.5; // extra weight per Easy in a row before this one, for up to 3

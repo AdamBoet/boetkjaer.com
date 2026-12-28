@@ -38,7 +38,7 @@ export default function FormulaInfo() {
           <p className="text-base font-semibold">Difficulty score</p>
 
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            0 is memorized, 100 hardest. A card starts at 50, and every grade moves its score on from where it was.
+            0 is memorized, 100 hardest. A card starts at 20, and every grade moves its score on from where it was.
           </p>
 
           <div className="space-y-4 text-sm">
