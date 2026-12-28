@@ -287,13 +287,13 @@ function difficultyChange(card: DueCard, grade: Grade): number {
   return (difficultyScore({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }) - difficultyScore(card)) * 100;
 }
 
-// Red when the card gets harder, green when easier. Whole points, or one
-// decimal below 1 so small steps don't all read 0.
+// Red when the card gets harder, green when easier. One decimal, so Good
+// and Easy don't look the same when they are close.
 function DifficultyChange({ change: exact }: { change: number }) {
-  const change = Math.abs(exact) < 0.95 ? Math.round(exact * 10) / 10 : Math.round(exact);
+  const change = Math.round(exact * 10) / 10;
   return (
     <span className={`tabular-nums ${change > 0 ? "text-red-600 dark:text-red-400" : change < 0 ? "text-emerald-600 dark:text-emerald-500" : "text-zinc-400 dark:text-zinc-500"}`}>
-      {change > 0 ? `+${change}` : change < 0 ? `−${-change}` : "0"}
+      {change > 0 ? `+${change.toFixed(1)}` : change < 0 ? `−${(-change).toFixed(1)}` : "0"}
     </span>
   );
 }
