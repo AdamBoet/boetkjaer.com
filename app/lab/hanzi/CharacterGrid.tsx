@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useTheme } from "next-themes";
-import { cardDueDiff } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyLabel } from "./card-utils";
 
 export interface HanziCard {
   character: string;
@@ -39,7 +39,7 @@ export function tileStyle(percentile?: number, isDark = true): Record<string, st
       ? { backgroundColor: "hsl(0 0% 15%)", borderColor: "hsl(0 0% 28%)" }
       : { backgroundColor: "hsl(0 0% 93%)", borderColor: "hsl(0 0% 78%)" };
   }
-  const hue = Math.round(120 * (1 - percentile));
+  const hue = difficultyHue(percentile);
   return isDark
     ? { backgroundColor: `hsl(${hue} 60% 20%)`, borderColor: `hsl(${hue} 65% 42%)` }
     : { backgroundColor: `hsl(${hue} 65% 78%)`, borderColor: `hsl(${hue} 55% 48%)` };
@@ -196,13 +196,8 @@ export function Tooltip({ card, percentile, words }: { card: HanziCard; percenti
   const due = dueSoon(card);
 
   const diffPct = percentile != null ? Math.round(percentile * 100) : null;
-  const hue = percentile != null ? Math.round(120 * (1 - percentile)) : null;
-  const diffLabel =
-    percentile == null ? null
-    : percentile < 0.25 ? "Easy"
-    : percentile < 0.5  ? "Average"
-    : percentile < 0.75 ? "Hard"
-    : "Very hard";
+  const hue = percentile != null ? difficultyHue(percentile) : null;
+  const diffLabel = percentile == null ? null : difficultyLabel(percentile);
 
   return (
     <div className="w-56 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl p-3.5 space-y-3 text-sm text-zinc-900 dark:text-zinc-100">

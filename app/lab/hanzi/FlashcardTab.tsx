@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyLabel, difficultyRanker, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -216,9 +216,11 @@ function scheduleCard(
     const stepIndex = learningStep ?? 0;
     switch (grade) {
       case "again":
-        return { interval: 0, factor: Math.max(MIN_FACTOR, factor - 200), type: 3, learningStep: 0, dueInMin: steps[0] };
+        // Like Anki, only the lapse itself lowers the ease (review stage,
+        // below), not repeating the card until it sticks.
+        return { interval: 0, factor, type: 3, learningStep: 0, dueInMin: steps[0] };
       case "hard":
-        return { interval: 0, factor: Math.max(MIN_FACTOR, factor - 150), type: 3, learningStep: stepIndex, dueInMin: steps[stepIndex] * 1.5 };
+        return { interval: 0, factor, type: 3, learningStep: stepIndex, dueInMin: steps[stepIndex] * 1.5 };
       case "good": {
         const nextIdx = stepIndex + 1;
         if (nextIdx >= steps.length) {
@@ -265,6 +267,45 @@ export function formatInterval(days: number): string {
   if (days < 30) return `${days}d`;
   if (days < 365) return `${(days / 30).toFixed(1)}mo`;
   return `${(days / 365).toFixed(1)}y`;
+}
+
+// The difficulty score in review: each card's rank in its deck, and what each
+// button would do to it. Can be turned off in the review menu, remembered on
+// this device.
+const SHOW_DIFFICULTY_KEY = "flashcardShowDifficulty";
+
+type DifficultyRank = (card: { reps: number; lapses: number; interval: number }) => number;
+
+// A card in (re)learning has no interval in days yet; the old one is gone.
+function difficultyOf(card: { reps: number; lapses: number; interval: number; type: number }, rank: DifficultyRank): number {
+  return rank({ ...card, interval: card.type === 2 ? card.interval : 0 });
+}
+
+function countsAsLapse(type: number, grade: Grade): boolean {
+  return grade === "again" && type === 2;
+}
+
+// Percentage points a grade makes the card easier (+) or harder (-).
+function difficultyGain(card: DueCard, grade: Grade, rank: DifficultyRank): number {
+  const next = scheduleCard(card, grade);
+  const after = difficultyOf(
+    { ...next, reps: card.reps + 1, lapses: card.lapses + (countsAsLapse(card.type, grade) ? 1 : 0) },
+    rank
+  );
+  const gain = (difficultyOf(card, rank) - after) * 100;
+  // Another Again while relearning lowers the forget rate a little (one more
+  // review, no new lapse). That's no progress, so it isn't shown as such.
+  return grade === "again" ? Math.min(0, gain) : gain;
+}
+
+// Whole percent, or one decimal below 1% so small steps don't all read 0%.
+function DifficultyGain({ gain: exact }: { gain: number }) {
+  const gain = Math.abs(exact) < 0.95 ? Math.round(exact * 10) / 10 : Math.round(exact);
+  return (
+    <span className={`tabular-nums ${gain > 0 ? "text-emerald-600 dark:text-emerald-500" : gain < 0 ? "text-red-600 dark:text-red-400" : "text-zinc-400 dark:text-zinc-500"}`}>
+      {gain > 0 ? `+${gain}` : gain < 0 ? `−${-gain}` : "0"}%
+    </span>
+  );
 }
 
 function formatMinutes(min: number): string {
@@ -820,7 +861,19 @@ function ReviewMenuRow({ label, on, onToggle }: { label: string; on: boolean; on
   );
 }
 
-function ReviewMenu({ source, timerOn, onToggleTimer }: { source: DeckKey; timerOn: boolean; onToggleTimer: () => void }) {
+function ReviewMenu({
+  source,
+  timerOn,
+  onToggleTimer,
+  showDifficulty,
+  onToggleDifficulty,
+}: {
+  source: DeckKey;
+  timerOn: boolean;
+  onToggleTimer: () => void;
+  showDifficulty: boolean;
+  onToggleDifficulty: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { trackpadMode, toggle: toggleTrackpad } = useTrackpadModeContext();
@@ -869,6 +922,7 @@ function ReviewMenu({ source, timerOn, onToggleTimer }: { source: DeckKey; timer
           className="absolute right-0 top-full mt-3 w-44 z-20 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 shadow-lg animate-dropdown-in"
         >
           <ReviewMenuRow label="Timer" on={timerOn} onToggle={onToggleTimer} />
+          <ReviewMenuRow label="Difficulty" on={showDifficulty} onToggle={onToggleDifficulty} />
           {source === "hanzi" && <ReviewMenuRow label="Grid" on={showGrid} onToggle={toggleGrid} />}
           {source === "hanzi" && (
             <div className="hidden md:block">
@@ -1634,6 +1688,7 @@ function ReviewSession({
   initialQueue,
   initialPending,
   newTodayIds,
+  difficultyRank,
   onExit,
   onJumpToCard,
   onCardUpdated,
@@ -1641,6 +1696,7 @@ function ReviewSession({
   initialQueue: DueCard[];
   initialPending: { card: DueCard; dueAt: number }[];
   newTodayIds: Set<string>;
+  difficultyRank: DifficultyRank;
   onExit: () => void;
   onJumpToCard?: (card: { source: DeckKey; dbId: number | string }) => void;
   onCardUpdated?: (source: DeckKey, dbId: number | string, patch: CardStatPatch) => void;
@@ -1655,6 +1711,11 @@ function ReviewSession({
   const [saveError, setSaveError] = useState<string | null>(null);
   const isAdmin = useIsAdmin(); // cards are shared: only the admin edits them
   const [editOpen, setEditOpen] = useState(false);
+  const [showDifficulty, setShowDifficulty] = useState(() => localStorage.getItem(SHOW_DIFFICULTY_KEY) !== "0");
+  function toggleDifficulty() {
+    localStorage.setItem(SHOW_DIFFICULTY_KEY, showDifficulty ? "0" : "1");
+    setShowDifficulty(!showDifficulty);
+  }
   const lastActions = useRef<{ original: DueCard; graded: DueCard; reviewId: number }[]>([]);
   const current = queue[0];
   // Every card that started this session as new, plus every card the
@@ -1667,6 +1728,8 @@ function ReviewSession({
   const newIdsThisSession = useRef(
     new Set([...initialQueue.filter((c) => c.isNew).map((c) => c.id), ...newTodayIds])
   ).current;
+  // Null when turned off, and for a card that has no history to score yet.
+  const percentile = showDifficulty && current && !isNeverStudied(current.reps) ? difficultyOf(current, difficultyRank) : null;
   const wasNewThisSession = current ? newIdsThisSession.has(current.id) : false;
   // 成语 (idiom) cards get their whole card tinted red, matching the color
   // Anki itself used for the "(成语)" tag on these — 谚语 (saying) cards
@@ -1824,7 +1887,7 @@ function ReviewSession({
     const result = scheduleCard(card, g);
     if (timedOut) result.dueInMin = FORCED_AGAIN_MIN;
     const reps = card.reps + 1;
-    const lapses = g === "again" && card.type === 2 ? card.lapses + 1 : card.lapses;
+    const lapses = countsAsLapse(card.type, g) ? card.lapses + 1 : card.lapses;
     const mod = Math.floor(Date.now() / 1000);
     const due = result.dueInMin != null ? mod + Math.round(result.dueInMin * 60) : null;
 
@@ -2063,7 +2126,7 @@ function ReviewSession({
         <div className="flex flex-col items-stretch gap-2">
           <div className="flex items-center justify-center gap-4 h-5">
             <AudioControl />
-            <ReviewMenu source={current.source} timerOn={timerOn} onToggleTimer={toggleTimer} />
+            <ReviewMenu source={current.source} timerOn={timerOn} onToggleTimer={toggleTimer} showDifficulty={showDifficulty} onToggleDifficulty={toggleDifficulty} />
           </div>
           <button
             onClick={() => { if (revealed) flipBack(); else undo.current(); }}
@@ -2110,6 +2173,16 @@ function ReviewSession({
             {wasNewThisSession && (
               <p className="mb-2 text-xs font-semibold tracking-widest text-emerald-500 dark:text-emerald-400 [text-shadow:0_0_10px_rgba(16,185,129,0.85)]">
                 NEW
+              </p>
+            )}
+            {percentile != null && (
+              // Pulled up by its own height, so the card below sits in the
+              // same place with and without it.
+              <p
+                className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
+                style={{ "--hue": difficultyHue(percentile) } as React.CSSProperties}
+              >
+                {difficultyLabel(percentile)} · {Math.round(percentile * 100)}%
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
@@ -2279,7 +2352,10 @@ function ReviewSession({
               {GRADES.map(({ key, label }) => {
                 return (
                   <div key={key} className="flex flex-col items-center gap-1.5">
-                    <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100">{previewLabel(current, key)}</span>
+                    <span className="flex flex-col items-center gap-0.5 text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                      {percentile != null && <DifficultyGain gain={difficultyGain(current, key, difficultyRank)} />}
+                      {previewLabel(current, key)}
+                    </span>
                     <button
                       onClick={(e) => { e.currentTarget.blur(); grade.current(key); }}
                       className="w-full rounded-full border border-zinc-300 dark:border-zinc-600 py-2 text-sm text-zinc-800 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
@@ -2555,6 +2631,11 @@ export default function FlashcardTab({
     [cards, hsk3Known, randomWords, idioms, mounted, newToday, newTodayKnown, settingsSynced, isAdmin]
   );
 
+  const difficultyRank = useMemo(() => {
+    const deck = { hanzi: cards, hsk3: hsk3Known, random_words: randomWords, idioms };
+    return difficultyRanker(selectedDeck ? deck[selectedDeck] : []);
+  }, [selectedDeck, cards, hsk3Known, randomWords, idioms]);
+
   const { queue, pending } = useMemo(() => {
     if (!selectedDeck) return { queue: [], pending: [] };
     const items =
@@ -2725,6 +2806,7 @@ export default function FlashcardTab({
             initialQueue={queue}
             initialPending={pending}
             newTodayIds={newTodayIds}
+            difficultyRank={difficultyRank}
             onExit={() => {
               setSelectedDeck(null);
               setOverviewFor(null);

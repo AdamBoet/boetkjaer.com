@@ -1,5 +1,6 @@
 "use client";
 
+import { difficultyScores } from "./card-utils";
 import { useEffect, useRef, useState } from "react";
 import CharacterGrid, { LegendSwatches, type HanziCard, type FrequencyList, type DeckWord } from "./CharacterGrid";
 import FormulaInfo from "./FormulaInfo";
@@ -195,26 +196,12 @@ export default function HanziTab({
     minute: "2-digit",
   });
 
-  const maxLapses = Math.max(...cards.filter((c) => c.lapses != null).map((c) => c.lapses!), 1);
-  const scoredCards = cards
-    .filter((c) => (c.reps ?? 0) > 0 && c.interval != null && c.lapses != null)
-    .map((c) => {
-      const lapseRate = c.lapses! / Math.max(c.reps!, 1);
-      const lapseAbsolute = c.lapses! / maxLapses;
-      const intervalDiff = 1 - Math.min(c.interval!, 90) / 90;
-      const raw = lapseRate * 0.45 + lapseAbsolute * 0.2 + intervalDiff * 0.35;
-      return { ...c, raw };
-    })
-    .sort((a, b) => a.raw - b.raw);
-
-  const scoreMap = new Map<number, number>();
-  scoredCards.forEach((c, i) => {
-    scoreMap.set(c.note_id, scoredCards.length > 1 ? i / (scoredCards.length - 1) : 0.5);
-  });
+  const scores = difficultyScores(cards, (c) => c.note_id);
+  const scoreMap = new Map([...scores].map(([id, s]) => [id, s.percentile]));
   const hasScores = scoreMap.size > 0;
 
   const hanziMastery =
-    scoredCards.length === 0 ? 0 : Math.round((1 - scoredCards.reduce((sum, c) => sum + c.raw, 0) / scoredCards.length) * 100);
+    scores.size === 0 ? 0 : Math.round((1 - [...scores.values()].reduce((sum, s) => sum + s.raw, 0) / scores.size) * 100);
 
   const goalPct = Math.round(Math.min(learnedCount / yearlyGoal, 1) * 100);
   const remaining = Math.max(yearlyGoal - learnedCount, 0);

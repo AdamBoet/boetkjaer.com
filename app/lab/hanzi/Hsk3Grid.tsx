@@ -1,7 +1,7 @@
 "use client";
 
 import { LEVELS } from "./hsk3-levels";
-import { cardDueDiff } from "./card-utils";
+import { cardDueDiff, difficultyScores } from "./card-utils";
 import { useIsAdmin } from "@/app/components/UserContext";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { tileStyle as masteryTileStyle, computeTooltipPos } from "./CharacterGrid";
@@ -37,29 +37,10 @@ export interface Hsk3Coverage {
 }
 
 
-// Same difficulty formula as HanziDashboard.tsx: percentile-ranks every known,
-// reviewed word by forget rate + lapse count + interval length, 0 (easy) .. 1 (hard).
+// Difficulty of every known, reviewed word, 0 (easy) .. 1 (hard).
 export function computeScoreMap(words: Hsk3Word[]): Map<string, number> {
-  const scorable = words.filter(
-    (w) => w.known && (w.reps ?? 0) > 0 && w.interval != null && w.lapses != null
-  );
-  const maxLapses = Math.max(...scorable.map((w) => w.lapses!), 1);
-
-  const raw = new Map(
-    scorable.map((w) => {
-      const lapseRate = w.lapses! / Math.max(w.reps!, 1);
-      const lapseAbs = w.lapses! / maxLapses;
-      const intervalDiff = 1 - Math.min(w.interval!, 90) / 90;
-      return [w.word, lapseRate * 0.45 + lapseAbs * 0.2 + intervalDiff * 0.35];
-    })
-  );
-
-  const ordered = [...raw.entries()].sort((a, b) => a[1] - b[1]);
-  const scores = new Map<string, number>();
-  ordered.forEach(([word], i) => {
-    scores.set(word, ordered.length > 1 ? i / (ordered.length - 1) : 0.5);
-  });
-  return scores;
+  const scores = difficultyScores(words.filter((w) => w.known), (w) => w.word);
+  return new Map([...scores].map(([word, s]) => [word, s.percentile]));
 }
 
 // Mastery = 1 - average difficulty score across known, reviewed words.
