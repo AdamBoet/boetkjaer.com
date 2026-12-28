@@ -290,18 +290,19 @@ function countsAfter(card: { reps: number; lapses: number; type: number }, grade
   return { reps: card.reps + (repeat ? 0 : 1), lapses: card.lapses + (lapse ? 1 : 0) };
 }
 
-// Points (of 100) a grade makes the card easier (+) or harder (-).
-function difficultyGain(card: DueCard, grade: Grade, rank: DifficultyRank): number {
+// How many points (of 100) a grade adds to the difficulty score.
+function difficultyChange(card: DueCard, grade: Grade, rank: DifficultyRank): number {
   const after = difficultyOf({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }, rank);
-  return (difficultyOf(card, rank) - after) * 100;
+  return (after - difficultyOf(card, rank)) * 100;
 }
 
-// Whole points, or one decimal below 1 so small steps don't all read 0.
-function DifficultyGain({ gain: exact }: { gain: number }) {
-  const gain = Math.abs(exact) < 0.95 ? Math.round(exact * 10) / 10 : Math.round(exact);
+// Red when the card gets harder, green when easier. Whole points, or one
+// decimal below 1 so small steps don't all read 0.
+function DifficultyChange({ change: exact }: { change: number }) {
+  const change = Math.abs(exact) < 0.95 ? Math.round(exact * 10) / 10 : Math.round(exact);
   return (
-    <span className={`tabular-nums ${gain > 0 ? "text-emerald-600 dark:text-emerald-500" : gain < 0 ? "text-red-600 dark:text-red-400" : "text-zinc-400 dark:text-zinc-500"}`}>
-      {gain > 0 ? `+${gain}` : gain < 0 ? `−${-gain}` : "0"}
+    <span className={`tabular-nums ${change > 0 ? "text-red-600 dark:text-red-400" : change < 0 ? "text-emerald-600 dark:text-emerald-500" : "text-zinc-400 dark:text-zinc-500"}`}>
+      {change > 0 ? `+${change}` : change < 0 ? `−${-change}` : "0"}
     </span>
   );
 }
@@ -2351,7 +2352,7 @@ function ReviewSession({
                 return (
                   <div key={key} className="flex flex-col items-center gap-1.5">
                     <span className="flex flex-col items-center gap-0.5 text-xs font-medium text-zinc-900 dark:text-zinc-100">
-                      {percentile != null && <DifficultyGain gain={difficultyGain(current, key, difficultyRank)} />}
+                      {percentile != null && <DifficultyChange change={difficultyChange(current, key, difficultyRank)} />}
                       {previewLabel(current, key)}
                     </span>
                     <button
