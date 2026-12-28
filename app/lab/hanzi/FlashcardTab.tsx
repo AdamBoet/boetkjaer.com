@@ -2182,7 +2182,7 @@ function ReviewSession({
                 className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
                 style={{ "--hue": difficultyHue(percentile) } as React.CSSProperties}
               >
-                {difficultyLabel(percentile)} · {Math.round(percentile * 100)}%
+                {difficultyLabel(percentile)} · {(percentile * 100).toFixed(1)}%
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
