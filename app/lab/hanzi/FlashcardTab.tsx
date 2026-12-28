@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyRanker, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyScore, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -269,17 +269,9 @@ export function formatInterval(days: number): string {
   return `${(days / 365).toFixed(1)}y`;
 }
 
-// The difficulty score in review: each card's rank in its deck, and what each
-// button would do to it. Can be turned off in the review menu, remembered on
-// this device.
+// The difficulty score in review (see card-utils), and what each button would do
+// to it. Can be turned off in the review menu, remembered on this device.
 const SHOW_DIFFICULTY_KEY = "flashcardShowDifficulty";
-
-type DifficultyRank = (card: { reps: number; lapses: number; interval: number }) => number;
-
-// A card in (re)learning has no interval in days yet; the old one is gone.
-function difficultyOf(card: { reps: number; lapses: number; interval: number; type: number }, rank: DifficultyRank): number {
-  return rank({ ...card, interval: card.type === 2 ? card.interval : 0 });
-}
 
 // Review and lapse counts after a grade. Again and Hard while relearning only
 // repeat the card in the same session, so they don't count as reviews: that
@@ -291,9 +283,8 @@ function countsAfter(card: { reps: number; lapses: number; type: number }, grade
 }
 
 // How many points (of 100) a grade adds to the difficulty score.
-function difficultyChange(card: DueCard, grade: Grade, rank: DifficultyRank): number {
-  const after = difficultyOf({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }, rank);
-  return (after - difficultyOf(card, rank)) * 100;
+function difficultyChange(card: DueCard, grade: Grade): number {
+  return (difficultyScore({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }) - difficultyScore(card)) * 100;
 }
 
 // Red when the card gets harder, green when easier. Whole points, or one
@@ -1687,7 +1678,6 @@ function ReviewSession({
   initialQueue,
   initialPending,
   newTodayIds,
-  difficultyRank,
   onExit,
   onJumpToCard,
   onCardUpdated,
@@ -1695,7 +1685,6 @@ function ReviewSession({
   initialQueue: DueCard[];
   initialPending: { card: DueCard; dueAt: number }[];
   newTodayIds: Set<string>;
-  difficultyRank: DifficultyRank;
   onExit: () => void;
   onJumpToCard?: (card: { source: DeckKey; dbId: number | string }) => void;
   onCardUpdated?: (source: DeckKey, dbId: number | string, patch: CardStatPatch) => void;
@@ -1728,7 +1717,7 @@ function ReviewSession({
     new Set([...initialQueue.filter((c) => c.isNew).map((c) => c.id), ...newTodayIds])
   ).current;
   // Null when turned off, and for a card that has no history to score yet.
-  const percentile = showDifficulty && current && !isNeverStudied(current.reps) ? difficultyOf(current, difficultyRank) : null;
+  const difficulty = showDifficulty && current && !isNeverStudied(current.reps) ? difficultyScore(current) : null;
   const wasNewThisSession = current ? newIdsThisSession.has(current.id) : false;
   // 成语 (idiom) cards get their whole card tinted red, matching the color
   // Anki itself used for the "(成语)" tag on these — 谚语 (saying) cards
@@ -2173,15 +2162,15 @@ function ReviewSession({
                 NEW
               </p>
             )}
-            {percentile != null && (
+            {difficulty != null && (
               // Pulled up by its own height, so the card below sits in the
               // same place with and without it.
               <p
                 title="Difficulty, 0 (easiest) to 100 (hardest)"
                 className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
-                style={{ "--hue": difficultyHue(percentile) } as React.CSSProperties}
+                style={{ "--hue": difficultyHue(difficulty) } as React.CSSProperties}
               >
-                {(percentile * 100).toFixed(1)}
+                {(difficulty * 100).toFixed(1)}
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
@@ -2352,7 +2341,7 @@ function ReviewSession({
                 return (
                   <div key={key} className="flex flex-col items-center gap-1.5">
                     <span className="flex flex-col items-center gap-0.5 text-xs font-medium text-zinc-900 dark:text-zinc-100">
-                      {percentile != null && <DifficultyChange change={difficultyChange(current, key, difficultyRank)} />}
+                      {difficulty != null && <DifficultyChange change={difficultyChange(current, key)} />}
                       {previewLabel(current, key)}
                     </span>
                     <button
@@ -2630,11 +2619,6 @@ export default function FlashcardTab({
     [cards, hsk3Known, randomWords, idioms, mounted, newToday, newTodayKnown, settingsSynced, isAdmin]
   );
 
-  const difficultyRank = useMemo(() => {
-    const deck = { hanzi: cards, hsk3: hsk3Known, random_words: randomWords, idioms };
-    return difficultyRanker(selectedDeck ? deck[selectedDeck] : []);
-  }, [selectedDeck, cards, hsk3Known, randomWords, idioms]);
-
   const { queue, pending } = useMemo(() => {
     if (!selectedDeck) return { queue: [], pending: [] };
     const items =
@@ -2805,7 +2789,6 @@ export default function FlashcardTab({
             initialQueue={queue}
             initialPending={pending}
             newTodayIds={newTodayIds}
-            difficultyRank={difficultyRank}
             onExit={() => {
               setSelectedDeck(null);
               setOverviewFor(null);

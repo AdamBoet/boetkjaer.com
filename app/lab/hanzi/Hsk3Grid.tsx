@@ -1,7 +1,7 @@
 "use client";
 
 import { LEVELS } from "./hsk3-levels";
-import { cardDueDiff, difficultyScores } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyLabel, difficultyScores, masteryOf } from "./card-utils";
 import { useIsAdmin } from "@/app/components/UserContext";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { tileStyle as masteryTileStyle, computeTooltipPos } from "./CharacterGrid";
@@ -39,17 +39,11 @@ export interface Hsk3Coverage {
 
 // Difficulty of every known, reviewed word, 0 (easy) .. 1 (hard).
 export function computeScoreMap(words: Hsk3Word[]): Map<string, number> {
-  const scores = difficultyScores(words.filter((w) => w.known), (w) => w.word);
-  return new Map([...scores].map(([word, s]) => [word, s.percentile]));
+  return difficultyScores(words.filter((w) => w.known), (w) => w.word);
 }
 
-// Mastery = 1 - average difficulty score across known, reviewed words.
-// Same formula as the overall Mastery widget on the 汉字 dashboard.
 export function mastery(words: Hsk3Word[]): number | null {
-  const scoreMap = computeScoreMap(words);
-  if (scoreMap.size === 0) return null;
-  const avg = [...scoreMap.values()].reduce((s, v) => s + v, 0) / scoreMap.size;
-  return Math.round((1 - avg) * 100);
+  return masteryOf(computeScoreMap(words));
 }
 
 // Unknown: flat muted tile. Known, no review history yet (new card): flat green.
@@ -60,8 +54,7 @@ function tileStyle(w: Hsk3Word, score: number | undefined, isDark: boolean): Rec
       ? { backgroundColor: "hsl(0 0% 13%)", borderColor: "hsl(0 0% 24%)" }
       : { backgroundColor: "hsl(0 0% 95%)", borderColor: "hsl(0 0% 84%)" };
   }
-  const percentile = score ?? 0;
-  const hue = Math.round(120 * (1 - percentile));
+  const hue = difficultyHue(score ?? 0);
   return isDark
     ? { backgroundColor: `hsl(${hue} 60% 20%)`, borderColor: `hsl(${hue} 65% 42%)` }
     : { backgroundColor: `hsl(${hue} 65% 78%)`, borderColor: `hsl(${hue} 55% 48%)` };
@@ -133,7 +126,7 @@ export function MasteryCard({ score, isDark }: { score: number | null; isDark: b
               <p className="font-semibold text-zinc-800 dark:text-zinc-100">How mastery is calculated</p>
               <p>1 − average difficulty score across all reviewed words.</p>
               <p className="text-zinc-400 dark:text-zinc-500">
-                Uses the same formula as the tile colours: forget rate, lapse count, and interval length.
+                Uses the same score as the tile colours: how often you forget a word, and how long its interval is.
               </p>
             </div>
           )}
@@ -216,13 +209,8 @@ function Hsk3Tooltip({
   onToggleKnown?: (word: string, known: boolean) => void;
 }) {
   const diffPct = score != null ? Math.round(score * 100) : null;
-  const hue = score != null ? Math.round(120 * (1 - score)) : null;
-  const diffLabel =
-    score == null ? null
-    : score < 0.25 ? "Easy"
-    : score < 0.5  ? "Average"
-    : score < 0.75 ? "Hard"
-    : "Very hard";
+  const hue = score != null ? difficultyHue(score) : null;
+  const diffLabel = score != null ? difficultyLabel(score) : null;
   const due = relativeDue(word);
 
   return (
@@ -237,25 +225,13 @@ function Hsk3Tooltip({
         </div>
       </div>
 
-      {!word.known && (
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-zinc-400 dark:text-zinc-500">Not being studied</p>
-          {onToggleKnown && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onToggleKnown(word.word, true); }}
-              className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 transition-colors"
-            >
-              Start studying
-            </button>
-          )}
-        </div>
-      )}
+      {!word.known && <p className="text-xs text-zinc-400 dark:text-zinc-500">Not being studied</p>}
 
       {diffLabel && hue != null && (
         <div className="space-y-1">
           <div className="flex items-center justify-between text-xs">
             <span className="text-zinc-500">Difficulty</span>
-            <span className="font-semibold" style={{ color: `hsl(${hue} 80% 60%)` }}>{diffLabel} · {diffPct}%</span>
+            <span className="font-semibold" style={{ color: `hsl(${hue} 80% 60%)` }}>{diffLabel} · {diffPct}</span>
           </div>
           <div className="h-1 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
             <div

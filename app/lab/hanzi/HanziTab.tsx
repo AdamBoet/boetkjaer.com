@@ -1,6 +1,6 @@
 "use client";
 
-import { difficultyScores } from "./card-utils";
+import { difficultyScores, masteryOf } from "./card-utils";
 import { useEffect, useRef, useState } from "react";
 import CharacterGrid, { LegendSwatches, type HanziCard, type FrequencyList, type DeckWord } from "./CharacterGrid";
 import FormulaInfo from "./FormulaInfo";
@@ -196,12 +196,9 @@ export default function HanziTab({
     minute: "2-digit",
   });
 
-  const scores = difficultyScores(cards, (c) => c.note_id);
-  const scoreMap = new Map([...scores].map(([id, s]) => [id, s.percentile]));
+  const scoreMap = difficultyScores(cards, (c) => c.note_id);
   const hasScores = scoreMap.size > 0;
-
-  const hanziMastery =
-    scores.size === 0 ? 0 : Math.round((1 - [...scores.values()].reduce((sum, s) => sum + s.raw, 0) / scores.size) * 100);
+  const hanziMastery = masteryOf(scoreMap) ?? 0;
 
   const goalPct = Math.round(Math.min(learnedCount / yearlyGoal, 1) * 100);
   const remaining = Math.max(yearlyGoal - learnedCount, 0);

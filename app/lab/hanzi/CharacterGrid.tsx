@@ -27,19 +27,19 @@ export interface HanziCard {
   mod?: number | null;
 }
 
-// percentile 0 = easiest (green), 0.5 = yellow, 1 = hardest (red)
+// score 0 = easiest (green) .. 0.6 and up = hardest (red), see card-utils
 // hue: 120 (green) → 60 (yellow) → 0 (red)
 export function tileClass(): string {
   return "flex flex-col items-center justify-center rounded-md sm:rounded-lg border cursor-default py-1 px-0.5 sm:py-2.5 sm:px-1 transition-transform hover:scale-125 hover:z-10";
 }
 
-export function tileStyle(percentile?: number, isDark = true): Record<string, string> {
-  if (percentile === undefined) {
+export function tileStyle(score?: number, isDark = true): Record<string, string> {
+  if (score === undefined) {
     return isDark
       ? { backgroundColor: "hsl(0 0% 15%)", borderColor: "hsl(0 0% 28%)" }
       : { backgroundColor: "hsl(0 0% 93%)", borderColor: "hsl(0 0% 78%)" };
   }
-  const hue = difficultyHue(percentile);
+  const hue = difficultyHue(score);
   return isDark
     ? { backgroundColor: `hsl(${hue} 60% 20%)`, borderColor: `hsl(${hue} 65% 42%)` }
     : { backgroundColor: `hsl(${hue} 65% 78%)`, borderColor: `hsl(${hue} 55% 48%)` };
@@ -192,12 +192,12 @@ function dueSoon(card: HanziCard): string | null {
   return `Due in ${diff}d`;
 }
 
-export function Tooltip({ card, percentile, words }: { card: HanziCard; percentile?: number; words?: DeckWord[] }) {
+export function Tooltip({ card, score, words }: { card: HanziCard; score?: number; words?: DeckWord[] }) {
   const due = dueSoon(card);
 
-  const diffPct = percentile != null ? Math.round(percentile * 100) : null;
-  const hue = percentile != null ? difficultyHue(percentile) : null;
-  const diffLabel = percentile == null ? null : difficultyLabel(percentile);
+  const diffPct = score != null ? Math.round(score * 100) : null;
+  const hue = score != null ? difficultyHue(score) : null;
+  const diffLabel = score == null ? null : difficultyLabel(score);
 
   return (
     <div className="w-56 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl p-3.5 space-y-3 text-sm text-zinc-900 dark:text-zinc-100">
@@ -213,7 +213,7 @@ export function Tooltip({ card, percentile, words }: { card: HanziCard; percenti
         <div className="space-y-1">
           <div className="flex items-center justify-between text-xs">
             <span className="text-zinc-500">Difficulty</span>
-            <span className="font-semibold" style={{ color: `hsl(${hue} 80% 60%)` }}>{diffLabel} · {diffPct}%</span>
+            <span className="font-semibold" style={{ color: `hsl(${hue} 80% 60%)` }}>{diffLabel} · {diffPct}</span>
           </div>
           <div className="h-1 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
             <div
@@ -345,7 +345,7 @@ export default function CharacterGrid({
   ) : (
     <Tooltip
       card={active.card}
-      percentile={scoreMap?.get(active.card.note_id)}
+      score={scoreMap?.get(active.card.note_id)}
       words={(active.card.reps ?? 0) > 0 ? undefined : otherDeckWords?.get(active.card.character)}
     />
   );

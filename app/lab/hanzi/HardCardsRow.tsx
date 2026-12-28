@@ -79,7 +79,7 @@ export default function HardCardsRow({
             className="sm:hidden fixed bottom-4 left-0 right-0 z-50 flex justify-center px-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <Tooltip card={activeCard} percentile={scoreMap.get(activeCard.note_id)} />
+            <Tooltip card={activeCard} score={scoreMap.get(activeCard.note_id)} />
           </div>
           <div
             className="hidden sm:block fixed z-50"
@@ -89,7 +89,7 @@ export default function HardCardsRow({
             onMouseMove={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
-            <Tooltip card={activeCard} percentile={scoreMap.get(activeCard.note_id)} />
+            <Tooltip card={activeCard} score={scoreMap.get(activeCard.note_id)} />
           </div>
         </>
       )}

@@ -6,7 +6,7 @@ import "katex/dist/katex.min.css";
 
 function Math({ tex, display = false }: { tex: string; display?: boolean }) {
   const html = katex.renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
-  return <span dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className="block" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export default function FormulaInfo() {
@@ -35,35 +35,34 @@ export default function FormulaInfo() {
       {open && (
         <div className="absolute right-0 top-6 z-50 w-96 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl p-5 space-y-5 text-zinc-900 dark:text-zinc-100">
 
-          <p className="text-base font-semibold">Difficulty formula</p>
+          <p className="text-base font-semibold">Difficulty score</p>
 
           {/* Main equation */}
           <div className="rounded-xl bg-zinc-100 dark:bg-zinc-800 px-4 py-5 flex justify-center overflow-x-auto">
-            <Math display tex="\text{score} = r \times 0.45 \;+\; l \times 0.20 \;+\; d \times 0.35" />
+            <Math display tex="\text{score} = 40f \;+\; 20n \;+\; 40\,s\,(1 - t)^3" />
           </div>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">The constants are weights — they control how much each factor contributes. Forget rate matters most (45%), then interval length (35%), then raw lapse count (20%).</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">0 is easiest, 100 hardest. It only depends on the card&apos;s own history. Remembering a card lowers its score, forgetting it raises it.</p>
 
           {/* Variable definitions */}
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
-                <Math tex="r = \dfrac{\text{lapses}}{\text{reviews}}" />
-              </div>
-              <p className="text-xs text-zinc-500">How often you forget, relative to total reviews. Normalises for how long you've had the card.</p>
+          <div className="space-y-4 text-sm">
+            <div className="space-y-2.5">
+              <Math tex="f = \min\left(\dfrac{\text{lapses}}{0.3 \cdot (\text{reviews} + 5)},\; 1\right)" />
+              <p className="text-xs text-zinc-500">How often you forget it. About 30% of reviews or more counts in full.</p>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
-                <Math tex="l = \dfrac{\text{lapses}}{\text{max lapses}}" />
-              </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-600">Absolute number of times forgotten, normalised so one very hard card doesn't skew the rest.</p>
+            <div className="space-y-2.5">
+              <Math tex="n = \min\left(\dfrac{\text{lapses}}{20},\; 1\right)" />
+              <p className="text-xs text-zinc-500">How many times you have forgotten it in total.</p>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
-                <Math tex="d = 1 - \dfrac{\min(\text{interval},\;90)}{90}" />
-              </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-600">Short interval means the card keeps coming back. Capped at 90 days — anything longer is considered fully mature.</p>
+            <div className="space-y-2.5">
+              <Math tex="s = 1 - \dfrac{\ln(1 + \text{interval})}{\ln 91}" />
+              <p className="text-xs text-zinc-500">How short its interval is. Drops a similar step each time the interval grows, and reaches 0 at 90 days.</p>
+            </div>
+
+            <div className="space-y-2.5">
+              <Math tex="t = \left(1 - \dfrac{\text{lapses}}{0.25 \cdot (\text{reviews} + 5)}\right) \cdot \dfrac{\text{reviews}}{\text{reviews} + 5}" />
+              <p className="text-xs text-zinc-500">Track record: many reviews and few lapses. Forgetting a card you know well only raises its score a little. Never below 0.</p>
             </div>
           </div>
 

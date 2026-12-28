@@ -35,54 +35,49 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
   return Math.round((dueDay.getTime() - todayDay.getTime()) / 86400000);
 }
 
-// How hard a studied card is, compared with the rest of its deck: forget rate
-// + lapse count + short interval. rawDifficulty is the weighted sum (see
-// FormulaInfo), the percentile its rank in the deck, 0 (easiest) .. 1 (hardest).
-type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null };
+// How hard a card is, 0 (easiest) .. 1 (hardest), from its own history only:
+//   40%  how often it is forgotten (30% of reviews or more counts in full),
+//        with 5 extra remembered reviews so one lapse weighs less on a new card
+//   20%  how many times it was forgotten in total (20 or more counts in full)
+//   40%  how short its interval is. Logarithmic, so every time the interval
+//        grows the score takes a similar step down, from 1 to 2 days as well as
+//        from 30 to 60, until it reaches 0 at 90 days.
+// A good track record (many reviews, few lapses) shrinks that last part a lot, so
+// forgetting a well-known card once only raises its score a little.
+type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null };
 
-function rawDifficulty(card: Studied, maxLapses: number): number {
+export function difficultyScore(card: Studied): number {
+  const reps = Math.max(card.reps ?? 0, 1);
   const lapses = card.lapses ?? 0;
+  // In (re)learning there is no interval in days; the stored one is outdated.
+  const interval = card.type === 1 || card.type === 3 ? 0 : card.interval ?? 0;
+  const forgetRate = lapses / (reps + 5);
+  const trackRecord = Math.max(0, 1 - forgetRate / 0.25) * (reps / (reps + 5));
+  const shortInterval = Math.max(0, 1 - Math.log(1 + interval) / Math.log(91));
   return (
-    (lapses / Math.max(card.reps ?? 0, 1)) * 0.45 +
-    (lapses / Math.max(maxLapses, lapses)) * 0.2 +
-    (1 - Math.min(card.interval ?? 0, 90) / 90) * 0.35
+    0.4 * Math.min(forgetRate / 0.3, 1) +
+    0.2 * Math.min(lapses / 20, 1) +
+    0.4 * shortInterval * (1 - trackRecord) ** 3
   );
 }
 
-const isStudied = (c: Studied) => (c.reps ?? 0) > 0 && c.interval != null && c.lapses != null;
-const highestLapses = (cards: Studied[]) => cards.reduce((max, c) => Math.max(max, c.lapses ?? 0), 1);
-
-export function difficultyScores<T extends Studied, K>(cards: T[], key: (card: T) => K): Map<K, { raw: number; percentile: number }> {
-  const studied = cards.filter(isStudied);
-  const maxLapses = highestLapses(studied);
-  const ordered = studied.map((c) => ({ key: key(c), raw: rawDifficulty(c, maxLapses) })).sort((a, b) => a.raw - b.raw);
-  return new Map(ordered.map(({ key, raw }, i) => [key, { raw, percentile: ordered.length > 1 ? i / (ordered.length - 1) : 0.5 }]));
+export function difficultyScores<T extends Studied, K>(cards: T[], key: (card: T) => K): Map<K, number> {
+  return new Map(
+    cards.filter((c) => (c.reps ?? 0) > 0 && c.interval != null && c.lapses != null).map((c) => [key(c), difficultyScore(c)])
+  );
 }
 
-// The percentile any card stats would have in this deck, including stats a
-// card doesn't have yet (what a grade would lead to).
-export function difficultyRanker(cards: Studied[]): (card: Studied) => number {
-  const studied = cards.filter(isStudied);
-  const maxLapses = highestLapses(studied);
-  const sorted = studied.map((c) => rawDifficulty(c, maxLapses)).sort((a, b) => a - b);
-  return (card) => {
-    if (sorted.length < 2) return 0.5;
-    const raw = rawDifficulty(card, maxLapses);
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (sorted[mid] < raw) low = mid + 1;
-      else high = mid;
-    }
-    return Math.min(1, low / (sorted.length - 1));
-  };
+// 100 = every card is at difficulty 0. Null without any studied cards.
+export function masteryOf(scores: Map<unknown, number>): number | null {
+  if (scores.size === 0) return null;
+  return Math.round((1 - [...scores.values()].reduce((sum, s) => sum + s, 0) / scores.size) * 100);
 }
 
-// The word and colour that go with a percentile: green (easy) .. red (hard).
-export function difficultyLabel(percentile: number): string {
-  return percentile < 0.25 ? "Easy" : percentile < 0.5 ? "Average" : percentile < 0.75 ? "Hard" : "Very hard";
+export function difficultyLabel(score: number): string {
+  return score < 0.15 ? "Easy" : score < 0.3 ? "Average" : score < 0.45 ? "Hard" : "Very hard";
 }
-export function difficultyHue(percentile: number): number {
-  return Math.round(120 * (1 - percentile));
+
+// Green (easy) .. red. Fully red from 60: hardly any card scores higher.
+export function difficultyHue(score: number): number {
+  return Math.round(120 * (1 - Math.min(score / 0.6, 1)));
 }
