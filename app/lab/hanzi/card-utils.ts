@@ -42,10 +42,16 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
 export const START_DIFFICULTY = 0.25;
 const KEEPS = { hard: 0.97, good: 0.9, easy: 0.75 }; // share of the score left after a grade
 const MIN_WEIGHT = 0.2; // of a remembered review minutes or a day after the last
-const STREAK_BONUS = 0.5; // extra weight per Easy in a row before this one, for up to 3
+const CLEAN_BONUS = 2; // extra weight of a remembered review on a card that is (almost) never forgotten
+// Momentum: remembered reviews in a row push it up (Easy most), forgotten ones
+// in a row push it below 0. Every whole step up doubles what the next
+// remembered review counts; every step down makes the next Again 1.5x worse.
+const MOMENTUM = { hard: 0.05, good: 0.15, easy: 1 };
+const MAX_UP = 3;
+const MAX_DOWN = 2;
 const LAPSE = 0.13; // share of the way to 1 a forgotten review adds
 
-type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null; difficulty?: number | null; easy_streak?: number | null };
+type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null; difficulty?: number | null; momentum?: number | null };
 
 export function difficultyScore(card: Studied): number {
   return card.difficulty ?? START_DIFFICULTY;
@@ -58,25 +64,31 @@ export function nextDifficulty(card: Studied, grade: "again" | "hard" | "good" |
     // there says nothing new, and passing only counts for a little.
     return grade === "good" || grade === "easy" ? d * KEEPS[grade] ** MIN_WEIGHT : d;
   }
+  const reps = card.reps ?? 0;
+  const lapses = card.lapses ?? 0;
+  const remembered = Math.max(0, reps - lapses);
+  const forgetRate = lapses / Math.max(reps, 1);
   if (grade === "again") {
     // Raises a card with many reviews and few lapses by less. A quarter or
     // more forgotten gets no such protection.
-    const reps = card.reps ?? 0;
-    const lapses = card.lapses ?? 0;
-    const remembered = Math.max(0, reps - lapses);
-    const known = (remembered / (remembered + 8)) * Math.max(0, 1 - lapses / Math.max(reps, 1) / 0.25);
-    return d + (1 - d) * LAPSE * (1 - 0.6 * known);
+    const known = (remembered / (remembered + 8)) * Math.max(0, 1 - forgetRate / 0.25);
+    const inARow = 1.5 ** Math.min(Math.max(0, -(card.momentum ?? 0)), MAX_DOWN);
+    return d + (1 - d) * LAPSE * inARow * (1 - 0.6 * known);
   }
   // Remembering after a long interval says more than after a short one.
   const weight = MIN_WEIGHT + 0.6 * (Math.max(0, card.interval ?? 0) / 30) ** 0.7;
-  const streak = grade === "easy" ? 1 + STREAK_BONUS * Math.min(card.easy_streak ?? 0, 3) : 1;
-  return d * KEEPS[grade] ** (weight * streak);
+  // A clean record makes every remembered review count more: full bonus when
+  // never forgotten, none from 10% forgotten.
+  const clean = 1 + CLEAN_BONUS * (remembered / (remembered + 3)) * Math.max(0, 1 - forgetRate / 0.1);
+  const inARow = 2 ** Math.min(Math.max(0, card.momentum ?? 0), MAX_UP);
+  return d * KEEPS[grade] ** (weight * clean * inARow);
 }
 
-// How many reviews in a row were Easy. Learning steps don't count.
-export function nextEasyStreak(card: Studied, grade: "again" | "hard" | "good" | "easy"): number {
-  if (card.type !== 2) return card.easy_streak ?? 0;
-  return grade === "easy" ? (card.easy_streak ?? 0) + 1 : 0;
+// Learning and relearning steps don't count.
+export function nextMomentum(card: Studied, grade: "again" | "hard" | "good" | "easy"): number {
+  const m = card.momentum ?? 0;
+  if (card.type !== 2) return m;
+  return grade === "again" ? Math.min(m, 0) - 1 : Math.max(m, 0) + MOMENTUM[grade];
 }
 
 export function difficultyScores<T extends Studied, K>(cards: T[], key: (card: T) => K): Map<K, number> {

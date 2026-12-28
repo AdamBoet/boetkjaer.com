@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyScore, nextDifficulty, nextEasyStreak, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyScore, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -39,7 +39,7 @@ export interface WordPhrase {
   learning_step?: number | null;
   mod?: number | null;
   difficulty?: number | null; // 0..1, see card-utils
-  easy_streak?: number | null;
+  momentum?: number | null;
 }
 
 export type DeckKey = "hanzi" | "hsk3" | "random_words" | "idioms";
@@ -130,7 +130,7 @@ export interface DueCard {
   reps: number;
   lapses: number;
   difficulty: number | null; // 0..1, null before the first review (see card-utils)
-  easy_streak: number; // Easy presses in a row
+  momentum: number; // see card-utils
   type: number; // 0=new, 1=learning, 2=review, 3=relearning — Anki's own convention
   learningStep: number | null; // index into LEARNING_STEPS_MIN/RELEARNING_STEPS_MIN
   due: number | null; // epoch seconds; only meaningful while type is 1 or 3
@@ -426,7 +426,7 @@ export function toDueCard(key: DeckKey, card: AnyCard, dueDiff: number | null, i
     reps: card.reps ?? 0,
     lapses: card.lapses ?? 0,
     difficulty: card.difficulty ?? null,
-    easy_streak: card.easy_streak ?? 0,
+    momentum: card.momentum ?? 0,
     type: card.type ?? 0,
     learningStep: card.learning_step ?? null,
     due: card.due ?? null,
@@ -1678,7 +1678,7 @@ export type CardStatPatch = {
   learning_step?: number | null;
   due?: number | null;
   difficulty?: number | null;
-  easy_streak?: number;
+  momentum?: number;
 };
 
 function ReviewSession({
@@ -1883,7 +1883,7 @@ function ReviewSession({
     if (timedOut) result.dueInMin = FORCED_AGAIN_MIN;
     const { reps, lapses } = countsAfter(card, g);
     const difficulty = nextDifficulty(card, g);
-    const easy_streak = nextEasyStreak(card, g);
+    const momentum = nextMomentum(card, g);
     const mod = Math.floor(Date.now() / 1000);
     const due = result.dueInMin != null ? mod + Math.round(result.dueInMin * 60) : null;
 
@@ -1898,7 +1898,7 @@ function ReviewSession({
       learning_step: result.learningStep,
       due,
       difficulty,
-      easy_streak,
+      momentum,
     };
     gradeCard(card.source, card.dbId, patch).catch((e) => {
       setSaveError(e instanceof Error ? e.message : "Failed to save — check your connection.");
@@ -1919,7 +1919,7 @@ function ReviewSession({
       reps,
       lapses,
       difficulty,
-      easy_streak,
+      momentum,
       isNew: false,
       type: result.type,
       learningStep: result.learningStep,
@@ -1972,7 +1972,7 @@ function ReviewSession({
       learning_step: action.original.learningStep,
       due: action.original.due,
       difficulty: action.original.difficulty,
-      easy_streak: action.original.easy_streak,
+      momentum: action.original.momentum,
     };
     gradeCard(action.original.source, action.original.dbId, patch).catch((e) => {
       setSaveError(e instanceof Error ? e.message : "Failed to undo — check your connection.");

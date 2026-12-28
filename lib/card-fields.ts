@@ -3,10 +3,8 @@
 export const CARD_SOURCES = ["hanzi", "hsk3", "random_words", "idioms"] as const;
 export type CardSource = (typeof CARD_SOURCES)[number];
 
-export const isCardSource = (s: unknown): s is CardSource => CARD_SOURCES.includes(s as CardSource);
-
 export const PROGRESS_FIELDS = [
-  "interval", "factor", "reps", "lapses", "mod", "type", "queue", "learning_step", "due", "difficulty", "easy_streak",
+  "interval", "factor", "reps", "lapses", "mod", "type", "queue", "learning_step", "due", "difficulty", "momentum",
 ] as const;
 
 const WORD_FIELDS = ["word", "pinyin", "meaning", "picture_url"];
@@ -25,6 +23,8 @@ export function splitUpdates(source: CardSource, updates: Record<string, unknown
   const content: Record<string, unknown> = {};
   const unknown: string[] = [];
   for (const [k, v] of Object.entries(updates)) {
+    // Retired, but an app still open on an older version sends it.
+    if (k === "easy_streak") continue;
     if ((PROGRESS_FIELDS as readonly string[]).includes(k)) progress[k] = v;
     else if (CONTENT_FIELDS[source].includes(k)) content[k] = v;
     else unknown.push(k);

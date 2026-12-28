@@ -11,7 +11,6 @@ const RANGES: { key: Range; label: string }[] = [
   { key: "year", label: "Year" },
 ];
 
-const DAY = 86400000;
 const HEIGHT = 220;
 const PAD = { top: 12, right: 12, bottom: 28, left: 40 };
 

@@ -26,7 +26,7 @@ export interface HanziCard {
   learning_step?: number | null;
   mod?: number | null;
   difficulty?: number | null; // 0..1, see card-utils
-  easy_streak?: number | null;
+  momentum?: number | null;
 }
 
 // score 0 = easiest (green) .. 0.6 and up = hardest (red), see card-utils
@@ -60,7 +60,7 @@ export function LegendSwatches({ withOtherDecks = false }: { withOtherDecks?: bo
   const isDark = resolvedTheme === "dark";
   const items: [string, Record<string, string>][] = [
     ["Easy", tileStyle(0, isDark)],
-    ["Harder", tileStyle(0.5, isDark)],
+    ["Harder", tileStyle(0.3, isDark)],
     ["Hardest", tileStyle(1, isDark)],
     ...(withOtherDecks ? [["In other decks", otherDeckStyle(isDark)] as [string, Record<string, string>]] : []),
   ];
@@ -176,14 +176,6 @@ export function computeTooltipPos(x: number, y: number): Record<string, number> 
     left: Math.min(x + 18, window.innerWidth - 240),
     top: Math.max(8, Math.min(y - 12, window.innerHeight - 280)),
   };
-}
-
-function relativeTime(unixSeconds: number): string {
-  const diffS = Date.now() / 1000 - unixSeconds;
-  if (diffS < 3600) return "< 1 hr ago";
-  if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
-  const d = Math.floor(diffS / 86400);
-  return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
 function dueSoon(card: HanziCard): string | null {

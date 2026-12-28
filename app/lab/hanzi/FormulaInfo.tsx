@@ -51,13 +51,13 @@ export default function FormulaInfo() {
 
             <div className="space-y-2.5">
               <Math tex="w = 0.2 + 0.6 \left(\dfrac{\text{interval}}{30}\right)^{0.7}" />
-              <p className="text-xs text-zinc-500">Remembering after a long interval counts more. While relearning a forgotten card, w is 0.2. Each Easy in a row makes the next Easy count 50% more, up to 2.5 times.</p>
+              <p className="text-xs text-zinc-500">Remembering after a long interval counts more. While relearning a forgotten card, w is 0.2. On a card you never forget, w is up to 3 times as big. Remembering several times in a row makes it grow too, up to 8 times: every Easy doubles it, a Good adds about 10%, a Hard about 4%.</p>
             </div>
 
             <div className="space-y-2.5">
               <Math tex="\text{Again} = \text{score} + 0.13\,(100 - \text{score})\,(1 - 0.6\,k)" />
               <p className="text-xs text-zinc-500">
-                Forgetting raises it. k goes from 0 to 1 for a card with many reviews and few lapses, which raises it by less.
+                Forgetting raises it. k goes from 0 to 1 for a card with many reviews and few lapses, which raises it by less. Forgetting it again at the next review raises it 1.5 times as much, and after that 2.25 times.
               </p>
             </div>
           </div>

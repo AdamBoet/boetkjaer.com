@@ -1,7 +1,7 @@
 "use client";
 
 import { difficultyScores, masteryOf } from "./card-utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import CharacterGrid, { LegendSwatches, type HanziCard, type FrequencyList, type DeckWord } from "./CharacterGrid";
 import FormulaInfo from "./FormulaInfo";
 import { MasteryCard, type Hsk3Coverage } from "./Hsk3Grid";

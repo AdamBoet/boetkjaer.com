@@ -28,7 +28,7 @@ export interface Hsk3Word {
   learning_step?: number | null;
   mod?: number | null;
   difficulty?: number | null; // 0..1, see card-utils
-  easy_streak?: number | null;
+  momentum?: number | null;
 }
 
 export interface Hsk3Coverage {
