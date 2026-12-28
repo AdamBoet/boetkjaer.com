@@ -35,36 +35,49 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
   return Math.round((dueDay.getTime() - todayDay.getTime()) / 86400000);
 }
 
-// How hard a card is, 0 (easiest) .. 1 (hardest), from its own history only:
-//   40%  how often it is forgotten (30% of reviews or more counts in full),
-//        with 5 extra remembered reviews so one lapse weighs less on a new card
-//   20%  how many times it was forgotten in total (20 or more counts in full)
-//   40%  how short its interval is. Logarithmic, so every time the interval
-//        grows the score takes a similar step down, from 1 to 2 days as well as
-//        from 30 to 60, until it reaches 0 at 90 days.
-// A good track record (many reviews, few lapses) shrinks that last part a lot, so
-// forgetting a well-known card once only raises its score a little.
-type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null };
+// How hard a card is, 0 (memorized) .. 1 (hardest). A running score, saved with
+// the card: every grade moves it on from where it was, so it remembers which
+// buttons were pressed. scripts/backfill-difficulty.mts rebuilds it from the
+// review log with the same function.
+export const START_DIFFICULTY = 0.5;
+const KEEPS = { hard: 0.97, good: 0.87, easy: 0.72 }; // share of the score left after a grade
+const RELEARN_WEIGHT = 0.4;
+const STREAK_BONUS = 0.5; // extra weight per Easy in a row before this one, for up to 3
+const LAPSE = 0.12; // share of the way to 1 a forgotten review adds
+
+type Studied = { reps?: number | null; lapses?: number | null; interval?: number | null; type?: number | null; difficulty?: number | null; easy_streak?: number | null };
 
 export function difficultyScore(card: Studied): number {
-  const reps = Math.max(card.reps ?? 0, 1);
-  const lapses = card.lapses ?? 0;
-  // In (re)learning there is no interval in days; the stored one is outdated.
-  const interval = card.type === 1 || card.type === 3 ? 0 : card.interval ?? 0;
-  const forgetRate = lapses / (reps + 5);
-  const trackRecord = Math.max(0, 1 - forgetRate / 0.25) * (reps / (reps + 5));
-  const shortInterval = Math.max(0, 1 - Math.log(1 + interval) / Math.log(91));
-  return (
-    0.4 * Math.min(forgetRate / 0.3, 1) +
-    0.2 * Math.min(lapses / 20, 1) +
-    0.4 * shortInterval * (1 - trackRecord) ** 3
-  );
+  return card.difficulty ?? START_DIFFICULTY;
+}
+
+export function nextDifficulty(card: Studied, grade: "again" | "hard" | "good" | "easy"): number {
+  const d = difficultyScore(card);
+  if (card.type !== 2) {
+    // Learning and relearning repeat a card within minutes: failing again
+    // there says nothing new, and passing only counts for a little.
+    return grade === "good" || grade === "easy" ? d * KEEPS[grade] ** RELEARN_WEIGHT : d;
+  }
+  if (grade === "again") {
+    // Raises an easy card with many remembered reviews by less.
+    const remembered = Math.max(0, (card.reps ?? 0) - (card.lapses ?? 0));
+    const known = (remembered / (remembered + 8)) * (1 - d);
+    return d + (1 - d) * LAPSE * (1 - 0.6 * known);
+  }
+  // Remembering after a long interval says more than after a short one.
+  const weight = 0.4 + 0.6 * (Math.max(0, card.interval ?? 0) / 30) ** 0.7;
+  const streak = grade === "easy" ? 1 + STREAK_BONUS * Math.min(card.easy_streak ?? 0, 3) : 1;
+  return d * KEEPS[grade] ** (weight * streak);
+}
+
+// How many reviews in a row were Easy. Learning steps don't count.
+export function nextEasyStreak(card: Studied, grade: "again" | "hard" | "good" | "easy"): number {
+  if (card.type !== 2) return card.easy_streak ?? 0;
+  return grade === "easy" ? (card.easy_streak ?? 0) + 1 : 0;
 }
 
 export function difficultyScores<T extends Studied, K>(cards: T[], key: (card: T) => K): Map<K, number> {
-  return new Map(
-    cards.filter((c) => (c.reps ?? 0) > 0 && c.interval != null && c.lapses != null).map((c) => [key(c), difficultyScore(c)])
-  );
+  return new Map(cards.filter((c) => (c.reps ?? 0) > 0).map((c) => [key(c), difficultyScore(c)]));
 }
 
 // 100 = every card is at difficulty 0. Null without any studied cards.
@@ -74,10 +87,10 @@ export function masteryOf(scores: Map<unknown, number>): number | null {
 }
 
 export function difficultyLabel(score: number): string {
-  return score < 0.15 ? "Easy" : score < 0.3 ? "Average" : score < 0.45 ? "Hard" : "Very hard";
+  return score < 0.12 ? "Easy" : score < 0.24 ? "Average" : score < 0.36 ? "Hard" : "Very hard";
 }
 
-// Green (easy) .. red. Fully red from 60: hardly any card scores higher.
+// Green (easy) .. red. Fully red from 45: hardly any card scores higher.
 export function difficultyHue(score: number): number {
-  return Math.round(120 * (1 - Math.min(score / 0.6, 1)));
+  return Math.round(120 * (1 - Math.min(score / 0.45, 1)));
 }

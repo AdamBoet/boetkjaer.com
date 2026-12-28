@@ -34,7 +34,7 @@ const HSK_COLUMNS = "word, level, in_deck, pinyin, meaning, sentence, sentence_p
 const WORD_COLUMNS =
   "note_id, source, word, pinyin, meaning, card_id, category, example, example_pinyin, example_meaning, example_audio_url, picture_url";
 const PROGRESS_COLUMNS =
-  "source, card_id, active, interval, reps, lapses, factor, queue, due, type, mod, learning_step, sentence, sentence_pinyin, sentence_meaning, sentence_audio_url, daily_words, daily_words_audio_url";
+  "source, card_id, active, interval, reps, lapses, factor, queue, due, type, mod, learning_step, difficulty, easy_streak, sentence, sentence_pinyin, sentence_meaning, sentence_audio_url, daily_words, daily_words_audio_url";
 
 interface ProgressRow {
   source: string;
@@ -49,7 +49,7 @@ interface ProgressRow {
   reps: number | null;
 }
 
-const NEW_CARD = { interval: 0, reps: 0, lapses: 0, factor: 2500, queue: 0, due: 0, type: 0, mod: null, learning_step: null };
+const NEW_CARD = { interval: 0, reps: 0, lapses: 0, factor: 2500, queue: 0, due: 0, type: 0, mod: null, learning_step: null, difficulty: null, easy_streak: null };
 
 function schedule(p: ProgressRow | undefined) {
   if (!p || p.reps == null) return NEW_CARD;

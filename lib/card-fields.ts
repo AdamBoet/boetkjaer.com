@@ -6,7 +6,7 @@ export type CardSource = (typeof CARD_SOURCES)[number];
 export const isCardSource = (s: unknown): s is CardSource => CARD_SOURCES.includes(s as CardSource);
 
 export const PROGRESS_FIELDS = [
-  "interval", "factor", "reps", "lapses", "mod", "type", "queue", "learning_step", "due",
+  "interval", "factor", "reps", "lapses", "mod", "type", "queue", "learning_step", "due", "difficulty", "easy_streak",
 ] as const;
 
 const WORD_FIELDS = ["word", "pinyin", "meaning", "picture_url"];

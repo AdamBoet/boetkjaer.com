@@ -37,32 +37,28 @@ export default function FormulaInfo() {
 
           <p className="text-base font-semibold">Difficulty score</p>
 
-          {/* Main equation */}
-          <div className="rounded-xl bg-zinc-100 dark:bg-zinc-800 px-4 py-5 flex justify-center overflow-x-auto">
-            <Math display tex="\text{score} = 40f \;+\; 20n \;+\; 40\,s\,(1 - t)^3" />
-          </div>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">0 is easiest, 100 hardest. It only depends on the card&apos;s own history. Remembering a card lowers its score, forgetting it raises it.</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            0 is memorized, 100 hardest. A card starts at 50, and every grade moves its score on from where it was.
+          </p>
 
-          {/* Variable definitions */}
           <div className="space-y-4 text-sm">
             <div className="space-y-2.5">
-              <Math tex="f = \min\left(\dfrac{\text{lapses}}{0.3 \cdot (\text{reviews} + 5)},\; 1\right)" />
-              <p className="text-xs text-zinc-500">How often you forget it. About 30% of reviews or more counts in full.</p>
+              <Math tex="\text{Easy} = \text{score} \cdot 0.72^{\,w}" />
+              <Math tex="\text{Good} = \text{score} \cdot 0.87^{\,w}" />
+              <Math tex="\text{Hard} = \text{score} \cdot 0.97^{\,w}" />
+              <p className="text-xs text-zinc-500">Remembering lowers the score, Easy about twice as much as Good.</p>
             </div>
 
             <div className="space-y-2.5">
-              <Math tex="n = \min\left(\dfrac{\text{lapses}}{20},\; 1\right)" />
-              <p className="text-xs text-zinc-500">How many times you have forgotten it in total.</p>
+              <Math tex="w = 0.4 + 0.6 \left(\dfrac{\text{interval}}{30}\right)^{0.7}" />
+              <p className="text-xs text-zinc-500">Remembering after a long interval counts more. While relearning a forgotten card, w is 0.4. Each Easy in a row makes the next Easy count 50% more, up to 2.5 times.</p>
             </div>
 
             <div className="space-y-2.5">
-              <Math tex="s = 1 - \dfrac{\ln(1 + \text{interval})}{\ln 91}" />
-              <p className="text-xs text-zinc-500">How short its interval is. Drops a similar step each time the interval grows, and reaches 0 at 90 days.</p>
-            </div>
-
-            <div className="space-y-2.5">
-              <Math tex="t = \left(1 - \dfrac{\text{lapses}}{0.25 \cdot (\text{reviews} + 5)}\right) \cdot \dfrac{\text{reviews}}{\text{reviews} + 5}" />
-              <p className="text-xs text-zinc-500">Track record: many reviews and few lapses. Forgetting a card you know well only raises its score a little. Never below 0.</p>
+              <Math tex="\text{Again} = \text{score} + 0.12\,(100 - \text{score})\,(1 - 0.6\,k)" />
+              <p className="text-xs text-zinc-500">
+                Forgetting raises it. k goes from 0 to 1 for an easy card with many remembered reviews, which raises it by less.
+              </p>
             </div>
           </div>
 

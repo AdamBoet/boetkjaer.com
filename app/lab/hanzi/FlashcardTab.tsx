@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyScore, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyScore, nextDifficulty, nextEasyStreak, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -38,6 +38,8 @@ export interface WordPhrase {
   type?: number;
   learning_step?: number | null;
   mod?: number | null;
+  difficulty?: number | null; // 0..1, see card-utils
+  easy_streak?: number | null;
 }
 
 export type DeckKey = "hanzi" | "hsk3" | "random_words" | "idioms";
@@ -127,6 +129,8 @@ export interface DueCard {
   factor: number;
   reps: number;
   lapses: number;
+  difficulty: number | null; // 0..1, null before the first review (see card-utils)
+  easy_streak: number; // Easy presses in a row
   type: number; // 0=new, 1=learning, 2=review, 3=relearning — Anki's own convention
   learningStep: number | null; // index into LEARNING_STEPS_MIN/RELEARNING_STEPS_MIN
   due: number | null; // epoch seconds; only meaningful while type is 1 or 3
@@ -274,8 +278,7 @@ export function formatInterval(days: number): string {
 const SHOW_DIFFICULTY_KEY = "flashcardShowDifficulty";
 
 // Review and lapse counts after a grade. Again and Hard while relearning only
-// repeat the card in the same session, so they don't count as reviews: that
-// would lower the forget rate and make a card you keep missing look easier.
+// repeat the card in the same session, so they don't count as reviews.
 function countsAfter(card: { reps: number; lapses: number; type: number }, grade: Grade): { reps: number; lapses: number } {
   const repeat = card.type === 3 && (grade === "again" || grade === "hard");
   const lapse = card.type === 2 && grade === "again";
@@ -284,7 +287,7 @@ function countsAfter(card: { reps: number; lapses: number; type: number }, grade
 
 // How many points (of 100) a grade adds to the difficulty score.
 function difficultyChange(card: DueCard, grade: Grade): number {
-  return (difficultyScore({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }) - difficultyScore(card)) * 100;
+  return (nextDifficulty(card, grade) - difficultyScore(card)) * 100;
 }
 
 // Red when the card gets harder, green when easier. One decimal, so Good
@@ -422,6 +425,8 @@ export function toDueCard(key: DeckKey, card: AnyCard, dueDiff: number | null, i
     factor: card.factor ?? DEFAULT_FACTOR,
     reps: card.reps ?? 0,
     lapses: card.lapses ?? 0,
+    difficulty: card.difficulty ?? null,
+    easy_streak: card.easy_streak ?? 0,
     type: card.type ?? 0,
     learningStep: card.learning_step ?? null,
     due: card.due ?? null,
@@ -1672,6 +1677,8 @@ export type CardStatPatch = {
   queue?: number;
   learning_step?: number | null;
   due?: number | null;
+  difficulty?: number | null;
+  easy_streak?: number;
 };
 
 function ReviewSession({
@@ -1875,6 +1882,8 @@ function ReviewSession({
     const result = scheduleCard(card, g);
     if (timedOut) result.dueInMin = FORCED_AGAIN_MIN;
     const { reps, lapses } = countsAfter(card, g);
+    const difficulty = nextDifficulty(card, g);
+    const easy_streak = nextEasyStreak(card, g);
     const mod = Math.floor(Date.now() / 1000);
     const due = result.dueInMin != null ? mod + Math.round(result.dueInMin * 60) : null;
 
@@ -1888,6 +1897,8 @@ function ReviewSession({
       queue: result.type,
       learning_step: result.learningStep,
       due,
+      difficulty,
+      easy_streak,
     };
     gradeCard(card.source, card.dbId, patch).catch((e) => {
       setSaveError(e instanceof Error ? e.message : "Failed to save — check your connection.");
@@ -1907,6 +1918,8 @@ function ReviewSession({
       factor: result.factor,
       reps,
       lapses,
+      difficulty,
+      easy_streak,
       isNew: false,
       type: result.type,
       learningStep: result.learningStep,
@@ -1958,6 +1971,8 @@ function ReviewSession({
       queue: action.original.type,
       learning_step: action.original.learningStep,
       due: action.original.due,
+      difficulty: action.original.difficulty,
+      easy_streak: action.original.easy_streak,
     };
     gradeCard(action.original.source, action.original.dbId, patch).catch((e) => {
       setSaveError(e instanceof Error ? e.message : "Failed to undo — check your connection.");

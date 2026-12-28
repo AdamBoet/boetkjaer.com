@@ -27,6 +27,8 @@ export interface Hsk3Word {
   type?: number;
   learning_step?: number | null;
   mod?: number | null;
+  difficulty?: number | null; // 0..1, see card-utils
+  easy_streak?: number | null;
 }
 
 export interface Hsk3Coverage {
@@ -126,7 +128,7 @@ export function MasteryCard({ score, isDark }: { score: number | null; isDark: b
               <p className="font-semibold text-zinc-800 dark:text-zinc-100">How mastery is calculated</p>
               <p>1 − average difficulty score across all reviewed words.</p>
               <p className="text-zinc-400 dark:text-zinc-500">
-                Uses the same score as the tile colours: how often you forget a word, and how long its interval is.
+                Uses the same score as the tile colours: it follows the buttons you press in review.
               </p>
             </div>
           )}
