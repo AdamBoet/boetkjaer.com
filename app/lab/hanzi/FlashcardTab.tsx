@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyLabel, difficultyRanker, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyRanker, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -281,29 +281,27 @@ function difficultyOf(card: { reps: number; lapses: number; interval: number; ty
   return rank({ ...card, interval: card.type === 2 ? card.interval : 0 });
 }
 
-function countsAsLapse(type: number, grade: Grade): boolean {
-  return grade === "again" && type === 2;
+// Review and lapse counts after a grade. Again and Hard while relearning only
+// repeat the card in the same session, so they don't count as reviews: that
+// would lower the forget rate and make a card you keep missing look easier.
+function countsAfter(card: { reps: number; lapses: number; type: number }, grade: Grade): { reps: number; lapses: number } {
+  const repeat = card.type === 3 && (grade === "again" || grade === "hard");
+  const lapse = card.type === 2 && grade === "again";
+  return { reps: card.reps + (repeat ? 0 : 1), lapses: card.lapses + (lapse ? 1 : 0) };
 }
 
-// Percentage points a grade makes the card easier (+) or harder (-).
+// Points (of 100) a grade makes the card easier (+) or harder (-).
 function difficultyGain(card: DueCard, grade: Grade, rank: DifficultyRank): number {
-  const next = scheduleCard(card, grade);
-  const after = difficultyOf(
-    { ...next, reps: card.reps + 1, lapses: card.lapses + (countsAsLapse(card.type, grade) ? 1 : 0) },
-    rank
-  );
-  const gain = (difficultyOf(card, rank) - after) * 100;
-  // Another Again while relearning lowers the forget rate a little (one more
-  // review, no new lapse). That's no progress, so it isn't shown as such.
-  return grade === "again" ? Math.min(0, gain) : gain;
+  const after = difficultyOf({ ...scheduleCard(card, grade), ...countsAfter(card, grade) }, rank);
+  return (difficultyOf(card, rank) - after) * 100;
 }
 
-// Whole percent, or one decimal below 1% so small steps don't all read 0%.
+// Whole points, or one decimal below 1 so small steps don't all read 0.
 function DifficultyGain({ gain: exact }: { gain: number }) {
   const gain = Math.abs(exact) < 0.95 ? Math.round(exact * 10) / 10 : Math.round(exact);
   return (
     <span className={`tabular-nums ${gain > 0 ? "text-emerald-600 dark:text-emerald-500" : gain < 0 ? "text-red-600 dark:text-red-400" : "text-zinc-400 dark:text-zinc-500"}`}>
-      {gain > 0 ? `+${gain}` : gain < 0 ? `−${-gain}` : "0"}%
+      {gain > 0 ? `+${gain}` : gain < 0 ? `−${-gain}` : "0"}
     </span>
   );
 }
@@ -1886,8 +1884,7 @@ function ReviewSession({
     const g: Grade = timedOut ? "again" : requested;
     const result = scheduleCard(card, g);
     if (timedOut) result.dueInMin = FORCED_AGAIN_MIN;
-    const reps = card.reps + 1;
-    const lapses = countsAsLapse(card.type, g) ? card.lapses + 1 : card.lapses;
+    const { reps, lapses } = countsAfter(card, g);
     const mod = Math.floor(Date.now() / 1000);
     const due = result.dueInMin != null ? mod + Math.round(result.dueInMin * 60) : null;
 
@@ -2179,10 +2176,11 @@ function ReviewSession({
               // Pulled up by its own height, so the card below sits in the
               // same place with and without it.
               <p
+                title="Difficulty, 0 (easiest) to 100 (hardest)"
                 className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
                 style={{ "--hue": difficultyHue(percentile) } as React.CSSProperties}
               >
-                {difficultyLabel(percentile)} · {(percentile * 100).toFixed(1)}%
+                {(percentile * 100).toFixed(1)}
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
