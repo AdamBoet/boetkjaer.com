@@ -67,7 +67,7 @@ export async function fetchWordSegments(text: string): Promise<WordSegment[] | n
 // — a word can have more than one entry (distinct reading + meaning, e.g.
 // 东西 dōngxī "east and west" vs. dōngxi "thing/stuff"), so every entry is
 // shown stacked, same as Pleco/MandarinSpot-style popups.
-// Words in any deck (hanzi characters once reviewed), for the green
+// Words in any deck (single characters only as a reviewed hanzi), for the green
 // "Learned" check. Provided once by HanziDashboard around every tab, so a
 // popup anywhere on the Mandarin pages sees the same set; context still
 // reaches the popup through its createPortal.

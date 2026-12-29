@@ -126,15 +126,20 @@ export default function HanziDashboard({
   }, [hsk3Coverage, wordsPhrases]);
 
   // Words that get the green "Learned" check in any lookup popup, on every
-  // tab: a hanzi character once reviewed, plus every known HSK word and every
-  // random word and idiom. Rebuilt from the live state, so a first review or
-  // a newly known HSK word shows up straight away.
+  // tab: a hanzi character once reviewed, plus every known HSK word, random
+  // word and idiom of two or more characters. A single character counts only
+  // through its hanzi card: having 丢 as an HSK word doesn't mean you can
+  // write it. Rebuilt from the live state, so a first review or a newly known
+  // HSK word shows up straight away.
   const learnedWords = useMemo(() => {
     const set = new Set<string>();
+    const addWord = (word: string) => {
+      if (Array.from(word).length > 1) set.add(word);
+    };
     for (const c of cards) if (!isNeverStudied(c.reps)) set.add(c.character);
     for (const { key } of LEVELS)
-      for (const w of hsk3Coverage.levels[key] ?? []) if (w.known && (isAdmin || !isNeverStudied(w.reps))) set.add(w.word);
-    for (const w of wordsPhrases) if (w.word) set.add(w.word.trim());
+      for (const w of hsk3Coverage.levels[key] ?? []) if (w.known && (isAdmin || !isNeverStudied(w.reps))) addWord(w.word);
+    for (const w of wordsPhrases) if (w.word) addWord(w.word.trim());
     return set;
   }, [cards, hsk3Coverage, wordsPhrases, isAdmin]);
   // Adam only adds words to his deck that he knows, so for him "known" is the
