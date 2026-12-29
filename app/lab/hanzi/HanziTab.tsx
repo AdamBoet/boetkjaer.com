@@ -178,10 +178,7 @@ export default function HanziTab({
   }, []);
 
   const { updatedAt } = stats;
-  // Live, not the cached anki_stats snapshot (stats.learnedCount,
-  // stats.dayOfYear/daysInYear) — that only updates when "Refresh from
-  // Anki" runs, so it drifts stale as soon as cards get graded directly on
-  // the site (which writes straight to Supabase, bypassing Anki entirely).
+  // Counted live from the cards, so it's right as soon as one is graded.
   const learnedCount = cards.filter((c) => (c.reps ?? 0) > 0).length;
   const now = new Date();
   const yearStart = new Date(now.getFullYear(), 0, 1);

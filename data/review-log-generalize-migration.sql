@@ -1,6 +1,6 @@
--- review_log.card_id originally stored Anki's internal numeric card id,
--- which only exists for cards synced from Anki. Reviews graded directly on
--- the site (no Anki involved at all) don't have one — so this switches the
+-- review_log.card_id originally stored a numeric card id that only
+-- imported cards have. Reviews graded directly on
+-- the site don't have one — so this switches the
 -- column to store the app's own card identifier instead: the same `dbId`
 -- already used everywhere else (note_id for hanzi/words&phrases, the word
 -- itself for HSK vocab). Renamed to db_id to make that explicit.

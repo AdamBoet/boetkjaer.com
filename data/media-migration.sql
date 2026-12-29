@@ -1,4 +1,4 @@
--- Adds columns to store URLs for media pulled from Anki and uploaded to
+-- Adds columns to store URLs for media uploaded to
 -- the new public "mandarin-media" Supabase Storage bucket: pronunciation
 -- audio (hanzi + HSK vocab decks), sentence audio (HSK vocab), and mnemonic
 -- pictures embedded in some Random words / idioms notes.

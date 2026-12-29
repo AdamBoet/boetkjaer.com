@@ -1,5 +1,5 @@
 -- Adds per-card learning-step tracking so the website's own scheduler can
--- mirror Anki's real state machine (learning steps 1m/10m, relearning step
+-- use a real state machine (learning steps 1m/10m, relearning step
 -- 10m, graduating interval 1d, easy interval 4d) instead of collapsing
 -- everything to a flat day-granularity interval.
 --

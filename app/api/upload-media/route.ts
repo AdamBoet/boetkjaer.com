@@ -4,8 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 
 const BUCKET = "mandarin-media";
 
-// Only sources that actually get a manual picture-upload UI — HSK vocab
-// pictures come from Anki's own SentenceImage field, not a website upload.
+// Only sources that actually get a manual picture-upload UI (HSK vocab doesn't).
 const TABLES = {
   hanzi: { table: "hanzi_cards", pk: "note_id" },
   random_words: { table: "words_phrases", pk: "note_id" },

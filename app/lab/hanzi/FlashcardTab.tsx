@@ -21,8 +21,7 @@ export interface WordPhrase {
   word: string;
   pinyin: string | null;
   meaning: string | null;
-  // idioms only — "saying" (谚语) or "idiom" (成语), mirroring the two
-  // categories the Anki deck this was migrated from used.
+  // idioms only — "saying" (谚语) or "idiom" (成语).
   category?: "saying" | "idiom" | null;
   example?: string | null;
   example_pinyin?: string | null;
@@ -131,7 +130,7 @@ export interface DueCard {
   lapses: number;
   difficulty: number | null; // 0..1, null before the first review (see card-utils)
   momentum: number; // see card-utils
-  type: number; // 0=new, 1=learning, 2=review, 3=relearning — Anki's own convention
+  type: number; // 0=new, 1=learning, 2=review, 3=relearning
   learningStep: number | null; // index into LEARNING_STEPS_MIN/RELEARNING_STEPS_MIN
   due: number | null; // epoch seconds; only meaningful while type is 1 or 3
   components?: string; // hanzi only — radical breakdown
@@ -153,7 +152,7 @@ type Grade = "again" | "hard" | "good" | "easy";
 const MIN_FACTOR = 1300;
 const DEFAULT_FACTOR = 2500;
 
-// Anki's actual default scheduling ("Basic" preset): new cards step through
+// Default scheduling: new cards step through
 // 1m then 10m before graduating; a lapsed review card relearns via a single
 // 10m step; graduating lands you at 1 day, Easy skips straight to 4 days,
 // and a lapse's minimum post-relearn interval is 1 day (0% of the old one).
@@ -177,7 +176,7 @@ interface ScheduleResult {
   dueInMin: number | null; // minutes from now; null means graduated to day-based scheduling
 }
 
-// Mirrors Anki's real per-card state machine rather than a flat SM-2 formula:
+// A per-card state machine rather than a flat SM-2 formula:
 // new/learning cards step through LEARNING_STEPS_MIN (Again restarts at
 // step 0, Hard shows the average of the current+next step, Good advances a
 // step or graduates on the last one, Easy always skips straight to the easy
@@ -220,7 +219,7 @@ function scheduleCard(
     const stepIndex = learningStep ?? 0;
     switch (grade) {
       case "again":
-        // Like Anki, only the lapse itself lowers the ease (review stage,
+        // Only the lapse itself lowers the ease (review stage,
         // below), not repeating the card until it sticks.
         return { interval: 0, factor, type: 3, learningStep: 0, dueInMin: steps[0] };
       case "hard":
@@ -325,11 +324,10 @@ export async function gradeCard(source: DeckKey, dbId: number | string, updates:
 }
 
 const GRADE_TO_EASE: Record<Grade, number> = { again: 1, hard: 2, good: 3, easy: 4 };
-const MAX_LOGGED_TIME_MS = 60000; // matches Anki's own revlog cap
+const MAX_LOGGED_TIME_MS = 60000;
 
-// Logs a single review to review_log — this is what makes reviews graded
-// directly on the site (not just ones synced in from Anki) show up in the
-// Statistics tab's calendar/hourly/answer-button charts. Fire-and-forget:
+// Logs a single review to review_log, which the Statistics tab's
+// calendar/hourly/answer-button charts are built from. Fire-and-forget:
 // a failure here shouldn't block grading, since the scheduling update
 // (gradeCard above) is the part that actually matters for what card you
 // see next.
@@ -385,6 +383,10 @@ const UPLOAD_DECKS = ["random_words", "idioms"] as const;
 type UploadDeck = (typeof UPLOAD_DECKS)[number];
 const hasUploads = (key: DeckKey): key is UploadDeck => (UPLOAD_DECKS as readonly DeckKey[]).includes(key);
 
+function reviewedIn(reviewed: Set<string>, deck: DeckKey): number {
+  return [...reviewed].filter((k) => k.startsWith(`${deck}:`)).length;
+}
+
 interface DeckCounts {
   key: DeckKey;
   label: string;
@@ -393,10 +395,12 @@ interface DeckCounts {
   // hard-coded default was itself the bug: it visibly flashed whenever a
   // user's real setting differed from that default. No number at all for
   // one frame reads as "still loading," not as a wrong answer. newCount also
-  // waits for today's already-introduced count (see newTodayKnown).
+  // waits for today's already-introduced count (see newTodayKnown), and so
+  // does dueCount in a deck with a review limit.
   newCount: number | null;
   learnCount: number;
   dueCount: number | null;
+  overLimit: boolean; // more cards are due than today's review limit lets through
 }
 
 function dueDiffFrom(card: { mod?: number | null; interval?: number }): number | null {
@@ -410,7 +414,7 @@ function isDueForReview(reps: number | undefined, dueDiff: number | null) {
   return (reps ?? 0) > 0 && dueDiff !== null && dueDiff <= 0;
 }
 
-// In Anki's own state model: type 1 = learning, type 3 = relearning.
+// Type 1 = learning, type 3 = relearning.
 export function isLearning(type: number | undefined) {
   return type === 1 || type === 3;
 }
@@ -549,18 +553,19 @@ function fixedPosition(id: string): number {
 // Which new cards come today still follows fetch order (rank/frequency for
 // hanzi, which is intentional); due cards sit in their fixedPosition order,
 // with the new ones spread evenly between them (see spreadEvenly). Each list is
-// capped at `maxReviews`/`newCardsLimit` first. Fully deterministic, so
+// capped at `reviewsLimit`/`newCardsLimit` first. Learning cards always come:
+// today's limit already counted them when they were reviewed. Fully deterministic, so
 // re-entering the same deck without grading anything gives the same session
 // back.
-// Learning/relearning cards use a real epoch-seconds `due` timestamp
-// (matching Anki's own convention for these queues), not a day count.
+// Learning/relearning cards use a real epoch-seconds `due` timestamp,
+// not a day count.
 function isLearningCardDue(due: number | null | undefined) {
   return due != null && due <= Math.floor(Date.now() / 1000);
 }
 
 function buildQueue(
   items: { key: DeckKey; card: AnyCard }[],
-  maxReviews: number,
+  reviewsLimit: number,
   newCardsLimit: number
 ): { queue: DueCard[]; pending: { card: DueCard; dueAt: number }[] } {
   const due: DueCard[] = [];
@@ -589,13 +594,11 @@ function buildQueue(
   }
   learning.sort((a, b) => (a.due ?? 0) - (b.due ?? 0));
   due.sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id));
-  const reviews = [...learning, ...due].slice(0, maxReviews);
-  const ready = reviews.slice(0, learning.length);
   return {
     // Learning cards first (by when they're due), then due cards
     // in the day's fixed order with new cards spread between them. Mixing new cards in, rather than
     // appending them after a large due backlog, means they actually come up.
-    queue: [...ready, ...spreadEvenly(reviews.slice(learning.length), newOnes.slice(0, newCardsLimit))],
+    queue: [...learning, ...spreadEvenly(due.slice(0, reviewsLimit), newOnes.slice(0, newCardsLimit))],
     pending,
   };
 }
@@ -609,10 +612,18 @@ function newCardAllowance(key: DeckKey, introducedToday: number): number {
   return Math.max(0, loadNewCards(key) - introducedToday);
 }
 
-// Counts shown in the deck menu — computed from our own data, not Anki.
-// New/Due are capped by the same session settings the review queue itself
+// How many more due cards today's "Maximum reviews per day" lets through.
+// `reviewedToday` is null while it's still being fetched: the answer is then
+// unknown (null), unless the deck has no limit anyway.
+function reviewAllowance(key: DeckKey, reviewedToday: number | null): number | null {
+  const max = loadMaxReviews(key);
+  if (max >= DEFAULT_MAX_REVIEWS) return max;
+  return reviewedToday == null ? null : Math.max(0, max - reviewedToday);
+}
+
+// Counts shown in the deck menu. New/Due are capped by the same daily limits the review queue itself
 // uses, so the numbers shown are exactly what pressing into the deck yields.
-function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroducedToday: number | null): DeckCounts {
+function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroducedToday: number | null, reviewedToday: number | null): DeckCounts {
   let newCount = 0, learnCount = 0, dueCount = 0;
   for (const item of items) {
     const diff = dueDiffFrom(item);
@@ -624,25 +635,23 @@ function countDeck(key: DeckKey, items: AnyCard[], mounted: boolean, newIntroduc
   // SSR/the initial client render. newCount/dueCount stay null until
   // mounted rather than guessing with a hard-coded default in the meantime
   // — guessing was itself the bug (see the DeckCounts comment above).
-  // "New cards per session" is meant as a per-day allowance, not something
+  // "New cards per day" is meant as a per-day allowance, not something
   // that resets every time the deck is re-entered — subtract however many
   // distinct new cards have already been introduced today (see the
   // newIntroducedToday computation below) so the number actually counts
   // down over the course of a day instead of always showing the raw cap.
   const cap = mounted && newIntroducedToday != null ? newCardAllowance(key, newIntroducedToday) : null;
+  const reviewCap = mounted ? reviewAllowance(key, reviewedToday) : null;
   return {
     key,
     label: DECK_LABELS[key],
     newCount: cap == null ? null : Math.min(newCount, cap),
     learnCount,
-    dueCount: mounted ? Math.min(dueCount, loadMaxReviews(key)) : null,
+    dueCount: reviewCap == null ? null : Math.min(dueCount, reviewCap),
+    overLimit: reviewCap != null && dueCount > reviewCap,
   };
 }
 
-// Anki's deck list "new" and "learn" counts respect each deck's configured
-// daily limits (e.g. new cards/day) and today's scheduling state — not just
-// "how many cards have never been studied". Rather than reimplement that,
-// ask AnkiConnect directly so the numbers always match Anki's own screen.
 function CountCell({ value, color }: { value: number | null; color: string }) {
   return (
     <span className={`block text-center tabular-nums text-base font-semibold ${value != null && value > 0 ? color : "text-zinc-300 dark:text-zinc-600"}`}>
@@ -681,7 +690,7 @@ function DeckSettingsPopover({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-xs max-h-[85vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl p-4 space-y-3"
       >
-        <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Session limits</p>
+        <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Daily limits</p>
         <label className="block space-y-1">
           <span className="text-xs text-zinc-500">New cards per day</span>
           <input
@@ -693,7 +702,7 @@ function DeckSettingsPopover({
           />
         </label>
         <label className="block space-y-1">
-          <span className="text-xs text-zinc-500">Maximum reviews per session</span>
+          <span className="text-xs text-zinc-500">Maximum reviews per day</span>
           <input
             type="number"
             min={1}
@@ -703,7 +712,7 @@ function DeckSettingsPopover({
           />
         </label>
         <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-          Controls how many cards show up in a review session here. Doesn&apos;t affect Anki&apos;s own limits.
+          Cards over the review limit wait for the next day. Repeating a card you forgot doesn&apos;t count.
         </p>
 
         <button
@@ -1490,8 +1499,8 @@ export function EditPanel({
     };
   }, [onClose]);
 
-  // Lets you paste a screenshot straight in with Cmd+V, matching Anki's own
-  // image-paste behavior, instead of requiring a file picker every time.
+  // Lets you paste a screenshot straight in with Cmd+V,
+  // instead of requiring a file picker every time.
   useEffect(() => {
     function handlePaste(e: ClipboardEvent) {
       const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith("image/"));
@@ -1726,12 +1735,11 @@ function ReviewSession({
   // Null when turned off, and for a card that has no history to score yet.
   const difficulty = showDifficulty && current && !isNeverStudied(current.reps) ? difficultyScore(current) : null;
   const wasNewThisSession = current ? newIdsThisSession.has(current.id) : false;
-  // 成语 (idiom) cards get their whole card tinted red, matching the color
-  // Anki itself used for the "(成语)" tag on these — 谚语 (saying) cards
+  // 成语 (idiom) cards get their whole card tinted red; 谚语 (saying) cards
   // keep the deck's normal colors, so only idioms stand out this way.
   const idiomRed = current?.category === "idiom";
   // When the current card was first shown — used to log how long each
-  // review took, capped the same way Anki caps its own revlog (60s) so a
+  // review took, capped at MAX_LOGGED_TIME_MS so a
   // card left open in a background tab doesn't skew the "s/card" stat.
   const shownAtRef = useRef(Date.now());
   useEffect(() => {
@@ -1987,9 +1995,8 @@ function ReviewSession({
   };
 
   // Polls for pending learning/relearning cards whose step delay has
-  // elapsed and splices them back into the live queue near the front —
-  // Anki interleaves them with other due cards rather than appending them
-  // at the very end. Always the same slot (right after the next card), not
+  // elapsed and splices them back into the live queue near the front,
+  // between the other due cards rather than at the very end. Always the same slot (right after the next card), not
   // a random one, so when a card comes back is predictable.
   useEffect(() => {
     if (pending.length === 0) return;
@@ -2428,7 +2435,7 @@ export default function FlashcardTab({
 }) {
   const isAdmin = useIsAdmin();
   const [selectedDeck, setSelectedDeck] = useState<DeckKey | null>(null);
-  // Anki-style intermediate screen (New/Learning/To Review + Study Now)
+  // Intermediate screen (New/Learning/To Review + Study Now)
   // shown between picking a deck and actually entering review — distinct
   // from selectedDeck so exiting a session can drop back to the deck list
   // rather than straight back into this screen.
@@ -2450,7 +2457,7 @@ export default function FlashcardTab({
     return () => window.removeEventListener("keydown", handleKey);
   }, [overviewFor, selectedDeck]);
 
-  // Session-limit settings (new cards/day, max reviews/session) live in
+  // Session-limit settings (new cards/day, max reviews/day) live in
   // Supabase, not just localStorage — otherwise phone and desktop each keep
   // their own independent value. Pull the server's copy into localStorage
   // once on load (last write wins), then bump settingsSynced so the deck
@@ -2490,12 +2497,10 @@ export default function FlashcardTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDeck]);
 
-  // Pulled from our own review_log table (the same store site-graded and
-  // Anki-synced reviews both write to) rather than AnkiConnect — this is
-  // meant to work whether or not Anki is even open.
+  // From today's rows in review_log.
   const [todayStats, setTodayStats] = useState<{ count: number; minutes: number; secPerCard: number } | null>(null);
   // How many distinct new cards have already been introduced today, per
-  // deck — subtracted from "New cards per session" in countDeck/the queue
+  // deck — subtracted from "New cards per day" in countDeck/the queue
   // build so that cap acts as a per-day allowance instead of resetting
   // every time the deck is re-entered. review_type 0 covers a card's
   // original learn-phase (its true first review, plus any same-day "Again"
@@ -2507,6 +2512,10 @@ export default function FlashcardTab({
   // the next day too — those come back in the API's `seenBefore` and are
   // skipped, or they'd eat into today's allowance a second time.
   const [newToday, setNewToday] = useState<Record<DeckKey, number>>({ hanzi: 0, hsk3: 0, random_words: 0, idioms: 0 });
+  // Cards that came up as a due review today ("source:db_id"), counted against
+  // "Maximum reviews per day" the same way. Only review_type 1 rows, so
+  // learning steps and repeating a forgotten card don't use up the limit.
+  const [reviewedToday, setReviewedToday] = useState<Set<string>>(new Set());
   // True only once the *real* (server-verified) count has resolved for the
   // current deck-menu visit — false while a fresh fetch is in flight, so a
   // review session started right then can't build its new-card allowance
@@ -2538,6 +2547,13 @@ export default function FlashcardTab({
   // undo that lands back on reps 1 must not count as a new card.
   function handleCardUpdated(source: DeckKey, dbId: number | string, patch: CardStatPatch) {
     onCardUpdated?.(source, dbId, patch);
+    // Only grading sets `mod`; an undo that puts a card back in the review
+    // stage (type 2) undid today's review of it.
+    const reviewKey = `${source}:${dbId}`;
+    const wasDue = deckCards[source].some((c) => toDueCard(source, c, null, false).dbId === dbId && c.type === 2 && (c.reps ?? 0) > 0);
+    if (patch.mod != null && wasDue) setReviewedToday((prev) => new Set(prev).add(reviewKey));
+    else if (patch.mod == null && patch.type === 2)
+      setReviewedToday((prev) => new Set([...prev].filter((k) => k !== reviewKey)));
     const id = `${source === "hanzi" || source === "hsk3" ? source : "wp"}-${dbId}`;
     const introduced = patch.reps === 1 && patch.mod != null && !newTodayIds.has(id);
     const undone = patch.reps === 0 && newTodayIds.has(id);
@@ -2603,6 +2619,7 @@ export default function FlashcardTab({
           idioms: seenByDeck.idioms.size,
         };
         setNewToday(counts);
+        setReviewedToday(new Set(todays.filter((r) => r.review_type === 1).map((r) => `${r.source}:${r.db_id}`)));
         setNewTodayIds(newIds);
         setNewTodayFetched(true);
         setNewTodayKnown(true);
@@ -2623,16 +2640,19 @@ export default function FlashcardTab({
   const randomWords = useMemo(() => wordsPhrases.filter((w) => w.source === "random_words"), [wordsPhrases]);
   const idioms = useMemo(() => wordsPhrases.filter((w) => w.source === "idioms"), [wordsPhrases]);
 
+  const deckCards: Record<DeckKey, AnyCard[]> = { hanzi: cards, hsk3: hsk3Known, random_words: randomWords, idioms };
 
   const decks = useMemo(
     () => [
-      countDeck("hanzi", cards, mounted, newTodayKnown ? newToday.hanzi : null),
-      countDeck("hsk3", hsk3Known, mounted, newTodayKnown ? newToday.hsk3 : null),
-      countDeck("random_words", randomWords, mounted, newTodayKnown ? newToday.random_words : null),
-      countDeck("idioms", idioms, mounted, newTodayKnown ? newToday.idioms : null),
+      countDeck("hanzi", cards, mounted, newTodayKnown ? newToday.hanzi : null, newTodayKnown ? reviewedIn(reviewedToday, "hanzi") : null),
+      countDeck("hsk3", hsk3Known, mounted, newTodayKnown ? newToday.hsk3 : null, newTodayKnown ? reviewedIn(reviewedToday, "hsk3") : null),
+      countDeck("random_words", randomWords, mounted, newTodayKnown ? newToday.random_words : null, newTodayKnown ? reviewedIn(reviewedToday, "random_words") : null),
+      countDeck("idioms", idioms, mounted, newTodayKnown ? newToday.idioms : null, newTodayKnown ? reviewedIn(reviewedToday, "idioms") : null),
     ].filter((d) => decksFor(isAdmin).includes(d.key)),
-    [cards, hsk3Known, randomWords, idioms, mounted, newToday, newTodayKnown, settingsSynced, isAdmin]
+    [cards, hsk3Known, randomWords, idioms, mounted, newToday, reviewedToday, newTodayKnown, settingsSynced, isAdmin]
   );
+
+  const limitReached = !!decks.find((d) => d.key === (selectedDeck ?? overviewFor))?.overLimit;
 
   const { queue, pending } = useMemo(() => {
     if (!selectedDeck) return { queue: [], pending: [] };
@@ -2647,10 +2667,11 @@ export default function FlashcardTab({
     // Zero (not the cached/stale count) while a fresh fetch of today's
     // real total is in flight — see newTodayFetched above.
     const newCardsLimit = newTodayFetched ? newCardAllowance(selectedDeck, newToday[selectedDeck]) : 0;
-    const built = buildQueue(items, loadMaxReviews(selectedDeck), newCardsLimit);
+    const reviewsLimit = reviewAllowance(selectedDeck, newTodayFetched ? reviewedIn(reviewedToday, selectedDeck) : null) ?? 0;
+    const built = buildQueue(items, reviewsLimit, newCardsLimit);
     const saved = savedOrders[selectedDeck];
     return saved ? { ...built, queue: applySavedOrder(built.queue, saved) } : built;
-  }, [selectedDeck, cards, hsk3Known, randomWords, idioms, newToday, newTodayFetched, settingsSynced, savedOrders]);
+  }, [selectedDeck, cards, hsk3Known, randomWords, idioms, newToday, reviewedToday, newTodayFetched, settingsSynced, savedOrders]);
 
   // Waits for both fetches so the order saved below already includes the
   // day's real new-card allowance (see newTodayFetched).
@@ -2760,7 +2781,7 @@ export default function FlashcardTab({
             </p>
           </div>
           {finished ? (
-            <p className="text-sm font-medium text-emerald-600 dark:text-emerald-500">All caught up!</p>
+            <p className="text-sm font-medium text-emerald-600 dark:text-emerald-500">{limitReached ? "Done for today!" : "All caught up!"}</p>
           ) : (
             <button
               onClick={() => setSelectedDeck(overviewFor)}
@@ -2781,8 +2802,10 @@ export default function FlashcardTab({
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 max-w-xl mx-auto">
         <div className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-10 text-center">
-          <p className="text-lg font-semibold text-emerald-600 dark:text-emerald-500">All caught up!</p>
-          <p className="text-sm text-zinc-500 mt-1">Nothing due in this deck right now.</p>
+          <p className="text-lg font-semibold text-emerald-600 dark:text-emerald-500">{limitReached ? "Done for today!" : "All caught up!"}</p>
+          <p className="text-sm text-zinc-500 mt-1">
+            {limitReached ? "You reached this deck\u2019s daily limit. The rest wait for tomorrow." : "Nothing due in this deck right now."}
+          </p>
         </div>
         <button
           onClick={() => {

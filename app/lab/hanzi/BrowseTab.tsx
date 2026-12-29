@@ -448,7 +448,7 @@ function CardEditor({
     }
   }
 
-  // Cmd+V paste-to-upload, matching Anki — only while this editor is mounted.
+  // Cmd+V paste-to-upload, only while this editor is mounted.
   useEffect(() => {
     function handlePaste(e: ClipboardEvent) {
       const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith("image/"));

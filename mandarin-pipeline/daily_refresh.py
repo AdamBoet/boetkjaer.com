@@ -69,7 +69,7 @@ import soundfile as sf
 DEFAULT_FACTOR = 2500
 MANDARIN_MEDIA_BUCKET = "mandarin-media"
 
-ANKI_HANZI_ROOT = os.path.dirname(__file__)
+PIPELINE_ROOT = os.path.dirname(__file__)
 
 # launchd jobs run with a minimal PATH (no /usr/local/bin), so a bare "node"
 # fails with FileNotFoundError there even though it resolves fine in a shell —
@@ -896,7 +896,7 @@ def sync_learned_readings(learned: dict[str, dict[str, list[tuple[str, str]]]]) 
             continue
         lookup = subprocess.run(
             [NODE_BIN, "tools/hanzi_lookup.js", char],
-            cwd=ANKI_HANZI_ROOT, capture_output=True, text=True, check=True,
+            cwd=PIPELINE_ROOT, capture_output=True, text=True, check=True,
         )
         definitions = json.loads(lookup.stdout).get(char, {}).get("definitions", [])
         pron_parts = [g for g in pronunciation.split(" / ") if g.strip()]
@@ -957,7 +957,7 @@ def pick_example_words(character: str, count: int = 3, pronunciation: str = "", 
 
     result = subprocess.run(
         [NODE_BIN, "tools/hanzi_lookup.js", character],
-        cwd=ANKI_HANZI_ROOT,
+        cwd=PIPELINE_ROOT,
         capture_output=True,
         text=True,
         check=True,
@@ -1341,7 +1341,7 @@ def refresh_hanzi(limit=None, settings=None):
 def _hanzi_lookup(*args: str):
     result = subprocess.run(
         [NODE_BIN, "tools/hanzi_lookup.js", *args],
-        cwd=ANKI_HANZI_ROOT,
+        cwd=PIPELINE_ROOT,
         capture_output=True,
         text=True,
         check=True,
@@ -1353,7 +1353,7 @@ def lookup_char(char: str) -> dict:
     return _hanzi_lookup(char)[char]
 
 
-FREQUENCY_FILE = os.path.join(ANKI_HANZI_ROOT, "..", "public", "hanzi-frequency.json")
+FREQUENCY_FILE = os.path.join(PIPELINE_ROOT, "..", "public", "hanzi-frequency.json")
 
 
 def frequency_list() -> list[dict]:
@@ -1619,7 +1619,7 @@ _next_negative_wp_note_id = None
 def next_negative_wp_note_id() -> int:
     """Same convention as supabase_helpers.py's own next_negative_note_id(),
     but scoped to words_phrases specifically — that one is scoped to
-    hanzi_cards and shared with a separate "Anki random words" sibling
+    hanzi_cards and shared with a separate sibling
     project, so it can't just be reused via that import."""
     global _next_negative_wp_note_id
     if _next_negative_wp_note_id is None:
@@ -1651,7 +1651,7 @@ def lookup_word_meaning(word: str) -> str | None:
     the caller can fall back to generate_meaning()."""
     result = subprocess.run(
         [NODE_BIN, "tools/word_lookup.js", word],
-        cwd=ANKI_HANZI_ROOT,
+        cwd=PIPELINE_ROOT,
         capture_output=True,
         text=True,
         check=True,

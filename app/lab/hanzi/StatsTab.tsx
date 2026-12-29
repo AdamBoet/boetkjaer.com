@@ -448,9 +448,8 @@ export default function StatsTab({
     return { reviews, lapses };
   }, [rows]);
 
-  // Only review-stage cards have a meaningful multi-day due date — Anki's
-  // own Future Due chart works the same way, since new/learning cards are
-  // due within minutes/hours rather than on a calendar-day schedule.
+  // Only review-stage cards have a meaningful multi-day due date:
+  // new/learning cards are due within minutes/hours rather than on a calendar-day schedule.
   const futureDue = useMemo(() => {
     const { days, bucketDays } = HORIZON_CONFIG[horizon];
     const numBuckets = Math.ceil(days / bucketDays);
@@ -542,8 +541,7 @@ export default function StatsTab({
   const avgPerDay = Math.round(futureDue.total / HORIZON_CONFIG[horizon].days);
 
   // Everything below this point comes from the precomputed stats cache
-  // (backed by Anki's real revlog via getReviewsOfCards, synced on "Refresh
-  // from Anki", plus any site-graded reviews) rather than the current-state
+  // (built from review_log) rather than the current-state
   // snapshot the charts above use — it's what makes Today, the calendar,
   // hourly breakdown, and answer buttons possible at all.
   const today = stats?.today ?? null;
@@ -678,7 +676,7 @@ export default function StatsTab({
 
       {!statsError && stats !== null && (calendarByDate.size === 0 ? (
         <p className="text-xs text-zinc-400 dark:text-zinc-500">
-          No review history synced yet — click "Refresh from Anki" to pull it in.
+          No review history yet. It fills in as you review cards.
         </p>
       ) : (
         <>

@@ -6,11 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
-    "sync-stats": "node scripts/sync-stats.mjs",
-    "sync-hsk3": "node scripts/sync-hsk3.mjs",
-    "sync-words-phrases": "node scripts/sync-words-phrases.mjs",
-    "sync-media": "node scripts/sync-media.mjs"
+    "lint": "next lint"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local research helper for the 汉字 Anki deck. Wraps the `hanzi` npm package
+ * Local research helper for the 汉字 deck. Wraps the `hanzi` npm package
  * (same author/dataset as hanzicraft.com) to pull raw candidate data for a
  * card's front/pronunciation/components/examples fields.
  *

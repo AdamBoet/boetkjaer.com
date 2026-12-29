@@ -1,4 +1,4 @@
--- Adds text content fields pulled from Anki notes that weren't synced
+-- Adds text content fields that weren't stored
 -- before: hanzi's Components (radical breakdown) + Examples (usage
 -- examples per pronunciation), and HSK vocab's example sentence + pinyin +
 -- English translation.

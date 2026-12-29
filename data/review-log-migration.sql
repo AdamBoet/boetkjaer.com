@@ -1,5 +1,4 @@
--- Full per-review history, pulled from Anki's own revlog via AnkiConnect's
--- getReviewsOfCards. Lets the Statistics page compute real historical
+-- Full per-review history. Lets the Statistics page compute real historical
 -- charts (calendar heatmap, hourly breakdown, answer-button counts, "today"
 -- summary) instead of approximating them from each card's current state,
 -- which is all hanzi_cards/hsk3_words/words_phrases capture.
@@ -7,8 +6,8 @@
 create table if not exists review_log (
   id bigserial primary key,
   source text not null,               -- 'hanzi' | 'hsk3' | 'wp'
-  card_id bigint not null,            -- Anki card id
-  review_id bigint not null,          -- Anki's revlog id — epoch ms, doubles as the review timestamp
+  card_id bigint not null,            -- card id
+  review_id bigint not null,          -- epoch ms, doubles as the review timestamp
   ease smallint not null,             -- 1=again, 2=hard, 3=good, 4=easy
   interval integer not null,          -- resulting interval in days (negative = seconds, learning steps)
   last_interval integer not null,     -- interval before this review — >=21 means the card was "mature"
