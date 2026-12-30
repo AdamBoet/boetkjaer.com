@@ -35,6 +35,17 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
   return Math.round((dueDay.getTime() - todayDay.getTime()) / 86400000);
 }
 
+// Sort order for which due cards come first when a deck has more than its daily
+// limit: the longest wait compared with the card's own gap. A 1-day card one day
+// late has waited twice its gap and is probably forgotten; a 60-day card one day
+// late has barely moved. Anything overdue therefore comes before anything due
+// today, and cards due today go shortest gap first.
+export function mostUrgentFirst(a: { diff: number | null; interval?: number | null }, b: { diff: number | null; interval?: number | null }): number {
+  const gap = (c: { interval?: number | null }) => Math.max(1, c.interval ?? 1);
+  const late = (c: { diff: number | null; interval?: number | null }) => -(c.diff ?? 0) / gap(c);
+  return late(b) - late(a) || gap(a) - gap(b);
+}
+
 // How hard a card is, 0 (memorized) .. 1 (hardest). A running score, saved with
 // the card: every grade moves it on from where it was, so it remembers which
 // buttons were pressed. scripts/backfill-difficulty.mts rebuilds it from the

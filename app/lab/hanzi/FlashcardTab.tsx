@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyScore, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
+import { cardDueDiff, difficultyHue, difficultyScore, mostUrgentFirst, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -553,7 +553,8 @@ function fixedPosition(id: string): number {
 // Which new cards come today still follows fetch order (rank/frequency for
 // hanzi, which is intentional); due cards sit in their fixedPosition order,
 // with the new ones spread evenly between them (see spreadEvenly). Each list is
-// capped at `reviewsLimit`/`newCardsLimit` first. Learning cards always come:
+// capped at `reviewsLimit`/`newCardsLimit` first; for due cards the most
+// overdue ones make the cut (see mostUrgentFirst). Learning cards always come:
 // today's limit already counted them when they were reviewed. Fully deterministic, so
 // re-entering the same deck without grading anything gives the same session
 // back.
@@ -568,7 +569,7 @@ function buildQueue(
   reviewsLimit: number,
   newCardsLimit: number
 ): { queue: DueCard[]; pending: { card: DueCard; dueAt: number }[] } {
-  const due: DueCard[] = [];
+  const due: { card: DueCard; diff: number | null; interval?: number | null }[] = [];
   const newOnes: DueCard[] = [];
   const learning: DueCard[] = [];
   const pending: { card: DueCard; dueAt: number }[] = [];
@@ -587,18 +588,25 @@ function buildQueue(
     }
     const diff = dueDiffFrom(card);
     if (isDueForReview(card.reps, diff)) {
-      due.push(toDueCard(key, card, diff, false));
+      due.push({ card: toDueCard(key, card, diff, false), diff, interval: card.interval });
     } else if (isNeverStudied(card.reps)) {
       newOnes.push(toDueCard(key, card, null, true));
     }
   }
   learning.sort((a, b) => (a.due ?? 0) - (b.due ?? 0));
-  due.sort((a, b) => fixedPosition(a.id) - fixedPosition(b.id));
+  // The limit keeps the most urgent cards; those are then shuffled, so the
+  // hardest ones don't all come in a row.
+  const byPosition = (a: DueCard, b: DueCard) => fixedPosition(a.id) - fixedPosition(b.id);
+  const today = due
+    .sort((a, b) => mostUrgentFirst(a, b) || byPosition(a.card, b.card))
+    .slice(0, reviewsLimit)
+    .map((d) => d.card)
+    .sort(byPosition);
   return {
     // Learning cards first (by when they're due), then due cards
     // in the day's fixed order with new cards spread between them. Mixing new cards in, rather than
     // appending them after a large due backlog, means they actually come up.
-    queue: [...learning, ...spreadEvenly(due.slice(0, reviewsLimit), newOnes.slice(0, newCardsLimit))],
+    queue: [...learning, ...spreadEvenly(today, newOnes.slice(0, newCardsLimit))],
     pending,
   };
 }
