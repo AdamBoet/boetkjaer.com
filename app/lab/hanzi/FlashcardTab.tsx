@@ -2540,6 +2540,24 @@ export default function FlashcardTab({
   // another) flashed a wrong number before the right one. Stays true after
   // that, since handleCardUpdated keeps newToday current during a session.
   const [newTodayKnown, setNewTodayKnown] = useState(false);
+  // The current study day. A page left open overnight must notice the new
+  // day: otherwise yesterday's reviews keep counting against today's limits
+  // (100 done yesterday with a limit of 100 showed 0 due in the morning).
+  const [day, setDay] = useState(() => studyDayKey());
+  const countedDay = useRef(day);
+  useEffect(() => {
+    const check = () => setDay(studyDayKey());
+    const timer = setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, []);
 
   // Grading a never-studied card counts it as introduced right away, and
   // undoing that gives it back, so the menu is already right when a session
@@ -2628,7 +2646,7 @@ export default function FlashcardTab({
         setNewTodayFetched(true);
         setNewTodayKnown(true);
       });
-  }, [selectedDeck]);
+  }, [selectedDeck, day]);
 
   const hsk3Known = useMemo(
     () =>
@@ -2735,6 +2753,20 @@ export default function FlashcardTab({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [escToDecks]);
+
+  // New study day: drop yesterday's counts, leaving New/Due blank until the
+  // fetch above (it also runs on `day`) has today's. A running session goes
+  // on undisturbed; a "Done for today!" screen goes back to the deck.
+  useEffect(() => {
+    if (countedDay.current === day) return;
+    countedDay.current = day;
+    setNewToday({ hanzi: 0, hsk3: 0, random_words: 0, idioms: 0 });
+    setReviewedToday(new Set());
+    setNewTodayIds(new Set());
+    setNewTodayKnown(false);
+    setTodayStats(null);
+    if (sessionEmpty) setSelectedDeck(null);
+  }, [day, sessionEmpty]);
 
   if (!overviewFor && !selectedDeck) {
     return (
