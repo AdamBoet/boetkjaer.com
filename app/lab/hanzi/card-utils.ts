@@ -112,8 +112,11 @@ export function masteryOf(scores: Map<unknown, number>): number | null {
   return Math.round((1 - [...scores.values()].reduce((sum, s) => sum + s, 0) / scores.size) * 100);
 }
 
+// From this score a card counts as difficult and is marked in review.
+export const DIFFICULT_FROM = 0.5;
+
 export function difficultyLabel(score: number): string {
-  return score < 0.2 ? "Easy" : score < 0.35 ? "Average" : score < 0.5 ? "Hard" : "Very hard";
+  return score < 0.2 ? "Easy" : score < 0.35 ? "Average" : score < DIFFICULT_FROM ? "Hard" : "Very hard";
 }
 
 // Green (easy) .. red. Fully red from 60: hardly any card scores higher.

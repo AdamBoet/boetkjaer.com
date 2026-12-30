@@ -4,7 +4,7 @@ import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
 import { type HanziCard } from "./CharacterGrid";
-import { cardDueDiff, difficultyHue, difficultyScore, mostUrgentFirst, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
+import { DIFFICULT_FROM, cardDueDiff, difficultyHue, difficultyScore, mostUrgentFirst, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
@@ -1740,8 +1740,11 @@ function ReviewSession({
   const newIdsThisSession = useRef(
     new Set([...initialQueue.filter((c) => c.isNew).map((c) => c.id), ...newTodayIds])
   ).current;
-  // Null when turned off, and for a card that has no history to score yet.
-  const difficulty = showDifficulty && current && !isNeverStudied(current.reps) ? difficultyScore(current) : null;
+  // Null for a card that has no history to score yet. `difficulty` is also null
+  // when scores are turned off; a difficult card is marked either way.
+  const score = current && !isNeverStudied(current.reps) ? difficultyScore(current) : null;
+  const difficulty = showDifficulty ? score : null;
+  const isDifficult = score != null && score >= DIFFICULT_FROM;
   const wasNewThisSession = current ? newIdsThisSession.has(current.id) : false;
   // 成语 (idiom) cards get their whole card tinted red; 谚语 (saying) cards
   // keep the deck's normal colors, so only idioms stand out this way.
@@ -2192,15 +2195,15 @@ function ReviewSession({
                 NEW
               </p>
             )}
-            {difficulty != null && (
+            {score != null && (difficulty != null || isDifficult) && (
               // Pulled up by its own height, so the card below sits in the
               // same place with and without it.
               <p
                 title="Difficulty, 0 (easiest) to 100 (hardest)"
                 className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
-                style={{ "--hue": difficultyHue(difficulty) } as React.CSSProperties}
+                style={{ "--hue": difficultyHue(score) } as React.CSSProperties}
               >
-                {(difficulty * 100).toFixed(1)}
+                {[difficulty != null && (score * 100).toFixed(1), isDifficult && "Difficult card"].filter(Boolean).join(" · ")}
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
