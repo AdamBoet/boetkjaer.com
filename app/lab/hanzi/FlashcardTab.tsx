@@ -8,6 +8,7 @@ import { DIFFICULT_FROM, cardDueDiff, difficultyHue, difficultyScore, mostUrgent
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
 import HanziWritingBox from "./HanziWritingBox";
+import FireFrame from "./FireFrame";
 import { preloadStrokeData } from "./stroke-data";
 import { TrackpadModeProvider, useTrackpadModeContext } from "./TrackpadModeContext";
 import { hotkeyAction } from "./hotkeys";
@@ -271,6 +272,10 @@ export function formatInterval(days: number): string {
   if (days < 365) return `${(days / 30).toFixed(1)}mo`;
   return `${(days / 365).toFixed(1)}y`;
 }
+
+// On a burning card (FireFrame) the text above the box moves up, clear of the
+// flames. Relative, so the box itself stays where it is on every other card.
+const ABOVE_FIRE = "relative -top-9";
 
 // The difficulty score in review (see card-utils), and what each button would do
 // to it. Can be turned off in the review menu, remembered on this device.
@@ -2163,7 +2168,7 @@ function ReviewSession({
 
       <div className="w-full flex-1 min-h-0 flex flex-col">
         <div
-          className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center text-center px-4 py-4"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center text-center px-4 py-4"
           onClick={() => {
             // Mobile-only "tap anywhere" affordance — flips the card, then
             // (mirroring the desktop Space-bar behavior) grades it Good on
@@ -2175,7 +2180,7 @@ function ReviewSession({
             else setRevealed(true);
           }}
         >
-          <div className="w-full max-w-3xl m-auto">
+          <div className="isolate w-full max-w-3xl m-auto">
             {current.category && (
               <span
                 className={`block w-fit mx-auto mb-8 px-4 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-base font-semibold ${
@@ -2200,7 +2205,7 @@ function ReviewSession({
               // same place with and without it.
               <p
                 title="Difficulty, 0 (easiest) to 100 (hardest)"
-                className="-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)]"
+                className={`-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)] ${isDifficult && current.source === "hanzi" ? ABOVE_FIRE : ""}`}
                 style={{ "--hue": difficultyHue(score) } as React.CSSProperties}
               >
                 {[difficulty != null && (score * 100).toFixed(1), isDifficult && "Difficult card"].filter(Boolean).join(" · ")}
@@ -2215,7 +2220,7 @@ function ReviewSession({
                 <span />
               </div>
             ) : (
-              <p className="text-2xl text-center">
+              <p className={`text-2xl text-center ${isDifficult && current.source === "hanzi" ? ABOVE_FIRE : ""}`}>
                 {current.source === "hanzi"
                   ? revealed
                     ? pinyinFrontHeadline(current.sub, current.back)
@@ -2231,7 +2236,8 @@ function ReviewSession({
             )}
 
             {current.source === "hanzi" && (
-              <div className="mt-6">
+              <div className="relative mt-6">
+                {isDifficult && <FireFrame />}
                 {redoDrawing ? (
                   // No onComplete swap here — finishing a redraw should
                   // settle into its own done state (green flash, pointer
