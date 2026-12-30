@@ -14,13 +14,21 @@ function firstOfMonthISO(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
-function nextMonthISO(first: string) {
-  const [y, m] = first.split("-").map(Number);
+// The 1st of the month after the given date.
+export function nextMonthISO(date: string) {
+  const [y, m] = date.split("-").map(Number);
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
 }
 
-function matches(fixedAmount: number, bankAmount: number) {
-  return Math.abs(bankAmount - fixedAmount) <= fixedAmount * MATCH_TOLERANCE;
+type Payment = { description: string; amount: number | string; type: string };
+
+// The same payment if it has the same name (SU stays SU when the rate goes up
+// each January) or nearly the same amount.
+function matches(expected: Payment, bank: Payment) {
+  if (bank.type !== expected.type) return false;
+  if (bank.description === expected.description) return true;
+  const amount = Number(expected.amount);
+  return Math.abs(Number(bank.amount) - amount) <= amount * MATCH_TOLERANCE;
 }
 
 export async function ensureMonthlyFixedTransactions(userId: number) {
@@ -37,7 +45,7 @@ export async function ensureMonthlyFixedTransactions(userId: number) {
       .not("recurring_item_id", "is", null),
     supabaseAdmin
       .from("economy_transactions")
-      .select("amount, type")
+      .select("description, amount, type")
       .eq("user_id", userId)
       .gte("occurred_on", occurredOn)
       .lt("occurred_on", nextMonthISO(occurredOn))
@@ -50,7 +58,7 @@ export async function ensureMonthlyFixedTransactions(userId: number) {
     item =>
       !already.has(item.id) &&
       // the real payment already arrived this month: no placeholder needed
-      !(bank ?? []).some(b => b.type === item.type && matches(Number(item.amount), Number(b.amount)))
+      !(bank ?? []).some(b => matches({ description: item.name, amount: item.amount, type: item.type }, b))
   );
   if (missing.length === 0) return [];
 
@@ -80,7 +88,7 @@ export async function removeMatchedPlaceholders() {
 
   const { data: placeholders } = await supabaseAdmin
     .from("economy_transactions")
-    .select("id, amount, type, occurred_on")
+    .select("id, description, amount, type, occurred_on")
     .in("recurring_item_id", ids)
     .is("bank_account_id", null);
 
@@ -89,13 +97,13 @@ export async function removeMatchedPlaceholders() {
     const month = p.occurred_on.slice(0, 7) + "-01";
     const { data: bank } = await supabaseAdmin
       .from("economy_transactions")
-      .select("amount")
+      .select("description, amount, type")
       .eq("user_id", ADMIN_USER_ID)
       .eq("type", p.type)
       .not("bank_account_id", "is", null)
       .gte("occurred_on", month)
       .lt("occurred_on", nextMonthISO(month));
-    if ((bank ?? []).some(b => matches(Number(p.amount), Number(b.amount)))) {
+    if ((bank ?? []).some(b => matches(p, b))) {
       await supabaseAdmin.from("economy_transactions").delete().eq("id", p.id);
       removed++;
     }

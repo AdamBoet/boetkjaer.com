@@ -3,7 +3,7 @@ import { supabaseAdmin } from "./supabase-server";
 import { sendPushToAll } from "./push";
 import { eb, type EbTransaction } from "./enable-banking";
 import { ADMIN_USER_ID } from "./pages";
-import { removeMatchedPlaceholders } from "./economy";
+import { nextMonthISO, removeMatchedPlaceholders } from "./economy";
 
 // Pulls booked transactions from the linked bank accounts into
 // economy_transactions. Each row gets an external_id (iban + the bank's
@@ -18,6 +18,9 @@ export const UNCATEGORIZED = "Uncategorized";
 // Money moved between the owner's own accounts. Kept visible in the list but
 // left out of totals and Net (see EXCLUDED_CATEGORIES in EconomyDashboard).
 export const TRANSFER = "Transfer";
+// Paid on the last banking day of a month but meant for the next one, so it is
+// counted from the 1st of the month it covers.
+const PAID_IN_ADVANCE = new Set(["SU"]);
 const OVERLAP_DAYS = 5; // re-read a few days back: late-booked items appear after their date
 
 type AccountRow = {
@@ -32,6 +35,13 @@ type AccountRow = {
 
 export function cleanMerchant(s: string) {
   return s.replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+// The date a payment counts from. Only the second half of the month moves: a
+// late SU payment early in a month already belongs to that month.
+export function countedDate(date: string, category: string, type: "income" | "expense") {
+  if (type !== "income" || !PAID_IN_ADVANCE.has(category) || Number(date.slice(8, 10)) < 15) return date;
+  return nextMonthISO(date);
 }
 
 function isoDate(d: Date) {
@@ -130,13 +140,15 @@ export async function syncBankAccounts(onlyAccountId?: number): Promise<SyncResu
           ref = `h:${h}:${n}`;
         }
 
+        const description = isTransfer ? TRANSFER : categoryFor(merchant) ?? UNCATEGORIZED;
+        const type = debit ? "expense" : "income";
         rows.push({
           user_id: ADMIN_USER_ID,
-          description: isTransfer ? TRANSFER : categoryFor(merchant) ?? UNCATEGORIZED,
+          description,
           merchant,
           amount,
-          type: debit ? "expense" : "income",
-          occurred_on: date,
+          type,
+          occurred_on: countedDate(date, description, type),
           external_id: `${acc.iban}:${ref}`,
           bank_account_id: acc.id,
         });
