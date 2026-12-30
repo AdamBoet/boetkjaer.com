@@ -273,9 +273,16 @@ export function formatInterval(days: number): string {
   return `${(days / 365).toFixed(1)}y`;
 }
 
-// On a burning card (FireFrame) the text above the box moves up, clear of the
-// flames. Relative, so the box itself stays where it is on every other card.
-const ABOVE_FIRE = "relative -top-9";
+// The text above the writing box gets a fixed height and sits at the bottom of
+// it, so the box is in the same spot on every hanzi card, before and after the
+// flip, however much text the card has. Measured from the screen, not from the
+// space left over, because the buttons below change height on the flip.
+const ABOVE_BOX = "flex flex-col items-center justify-end h-[max(5.75rem,calc(50svh-17.5rem))] md:h-[max(5.75rem,calc(50svh-16.5rem))]";
+
+// On a difficult card the text above the box sits higher, clear of the flames
+// (FireFrame), and stays there when they go out. Relative, so the box itself is
+// where it is on every other card.
+const ABOVE_FIRE = "relative z-10 -top-9";
 
 // The difficulty score in review (see card-utils), and what each button would do
 // to it. Can be turned off in the review menu, remembered on this device.
@@ -1750,6 +1757,7 @@ function ReviewSession({
   const score = current && !isNeverStudied(current.reps) ? difficultyScore(current) : null;
   const difficulty = showDifficulty ? score : null;
   const isDifficult = score != null && score >= DIFFICULT_FROM;
+  const isHanzi = current?.source === "hanzi";
   const wasNewThisSession = current ? newIdsThisSession.has(current.id) : false;
   // 成语 (idiom) cards get their whole card tinted red; 谚语 (saying) cards
   // keep the deck's normal colors, so only idioms stand out this way.
@@ -1776,6 +1784,12 @@ function ReviewSession({
   const [redoFor, setRedoFor] = useState<string | null>(null);
   const redoDrawing = !!current && redoFor === current.id;
   const [redoAttempt, setRedoAttempt] = useState(0);
+  // The fire goes out the moment the character is written (the box turns green),
+  // or on the flip. Undo and redraw start a new attempt, which lights it again.
+  const attempt = current ? `${current.id}|${current.reps}|${current.due}|${redoAttempt}` : "";
+  const [writtenAttempt, setWrittenAttempt] = useState<string | null>(null);
+  const fireOut = revealed || writtenAttempt === attempt;
+  const fireText = isDifficult && isHanzi ? ABOVE_FIRE : "";
   // Also forgotten once the card changes, so a learning card that comes back
   // later in the session (same id) doesn't reopen in redraw mode.
   useEffect(() => {
@@ -1887,6 +1901,7 @@ function ReviewSession({
   // before the layout swaps out from under it.
   const writeCompleteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   function handleWriteComplete() {
+    setWrittenAttempt(attempt);
     if (writeCompleteTimer.current) clearTimeout(writeCompleteTimer.current);
     writeCompleteTimer.current = setTimeout(() => {
       setRevealed(true);
@@ -2180,7 +2195,8 @@ function ReviewSession({
             else setRevealed(true);
           }}
         >
-          <div className="isolate w-full max-w-3xl m-auto">
+          <div className={`isolate w-full max-w-3xl ${isHanzi ? "mx-auto" : "m-auto"}`}>
+            <div className={isHanzi ? ABOVE_BOX : ""}>
             {current.category && (
               <span
                 className={`block w-fit mx-auto mb-8 px-4 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-base font-semibold ${
@@ -2205,10 +2221,10 @@ function ReviewSession({
               // same place with and without it.
               <p
                 title="Difficulty, 0 (easiest) to 100 (hardest)"
-                className={`-mt-7 mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)] ${isDifficult && current.source === "hanzi" ? ABOVE_FIRE : ""}`}
+                className={`${isHanzi ? "" : "-mt-7"} mb-3 text-xs leading-4 font-semibold text-[hsl(var(--hue)_80%_33%)] dark:text-[hsl(var(--hue)_80%_60%)] ${fireText}`}
                 style={{ "--hue": difficultyHue(score) } as React.CSSProperties}
               >
-                {[difficulty != null && (score * 100).toFixed(1), isDifficult && "Difficult card"].filter(Boolean).join(" · ")}
+                {[difficulty != null && (score * 100).toFixed(1), isDifficult && "difficult card"].filter(Boolean).join(" · ")}
               </p>
             )}
             {revealed && current.source !== "hanzi" ? (
@@ -2220,7 +2236,7 @@ function ReviewSession({
                 <span />
               </div>
             ) : (
-              <p className={`text-2xl text-center ${isDifficult && current.source === "hanzi" ? ABOVE_FIRE : ""}`}>
+              <p className={`text-2xl text-center ${fireText}`}>
                 {current.source === "hanzi"
                   ? revealed
                     ? pinyinFrontHeadline(current.sub, current.back)
@@ -2235,9 +2251,11 @@ function ReviewSession({
               </div>
             )}
 
+            </div>
+
             {current.source === "hanzi" && (
               <div className="relative mt-6">
-                {isDifficult && <FireFrame />}
+                {isDifficult && <FireFrame out={fireOut} />}
                 {redoDrawing ? (
                   // No onComplete swap here — finishing a redraw should
                   // settle into its own done state (green flash, pointer
@@ -2250,6 +2268,7 @@ function ReviewSession({
                     character={current.front}
                     showHeader={false}
                     showReference={false}
+                    burning={isDifficult && !fireOut}
                     traceOutline
                     mobileComponents={current.components ? <ComponentsLine components={current.components} /> : undefined}
                   />
@@ -2267,6 +2286,7 @@ function ReviewSession({
                     character={current.front}
                     showHeader={false}
                     showReference={false}
+                    burning={isDifficult && !fireOut}
                     traceOutline={current.isNew || revealed}
                     onComplete={handleWriteComplete}
                     mobileComponents={

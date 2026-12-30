@@ -241,6 +241,7 @@ export default function HanziWritingBox({
   showReference = true,
   traceOutline = false,
   mobileComponents,
+  burning = false,
 }: {
   character: string;
   onComplete?: () => void;
@@ -256,6 +257,8 @@ export default function HanziWritingBox({
   showReference?: boolean;
   /** Show a faint outline of the character on the draw box itself, to trace over — for practice when the answer is already known. */
   traceOutline?: boolean;
+  /** The box sits in flames (FireFrame): the trackpad-mode outline turns orange to match instead of blue. */
+  burning?: boolean;
 }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
@@ -851,7 +854,9 @@ export default function HanziWritingBox({
                     : mistakeFlash
                     ? "border-red-400 ring-4 ring-red-500/50 shadow-[0_0_25px_6px_rgba(239,68,68,0.45)]"
                     : locked && !isDone && loadState === "ready"
-                    ? "cursor-none border-blue-400 ring-4 ring-blue-500/60 shadow-[0_0_25px_6px_rgba(59,130,246,0.55)]"
+                    ? burning
+                      ? "cursor-none border-orange-400 ring-4 ring-orange-500/80 shadow-[0_0_25px_6px_rgba(249,115,22,0.6)]"
+                      : "cursor-none border-blue-400 ring-4 ring-blue-500/60 shadow-[0_0_25px_6px_rgba(59,130,246,0.55)]"
                     : "border-zinc-200 dark:border-zinc-800"
                 }`}
                 style={{ width: 280, height: 280 }}
