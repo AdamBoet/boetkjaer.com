@@ -276,8 +276,9 @@ export function formatInterval(days: number): string {
 // The text above the writing box gets a fixed height and sits at the bottom of
 // it, so the box is in the same spot on every hanzi card, before and after the
 // flip, however much text the card has. Measured from the screen, not from the
-// space left over, because the buttons below change height on the flip.
-const ABOVE_BOX = "flex flex-col items-center justify-end h-[max(5.75rem,calc(50svh-17.5rem))] md:h-[max(5.75rem,calc(50svh-16.5rem))]";
+// space left over, because the buttons below change height on the flip. Higher
+// up on a phone, where the examples under the box need the room.
+const ABOVE_BOX = "flex flex-col items-center justify-end h-[max(4.75rem,calc(50svh-20.5rem))] md:h-[max(5.75rem,calc(50svh-16.5rem))]";
 
 // On a difficult card the text above the box sits higher, clear of the flames
 // (FireFrame), and stays there when they go out. Relative, so the box itself is
@@ -2142,7 +2143,7 @@ function ReviewSession({
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950 px-4 sm:px-8 pt-4 sm:pt-8">
-      <div className="relative w-full shrink-0 flex items-start justify-between">
+      <div className="relative z-10 w-full shrink-0 flex items-start justify-between">
         {timerOn && (
           <TimerBar
             key={timerSegment}
@@ -2183,7 +2184,9 @@ function ReviewSession({
 
       <div className="w-full flex-1 min-h-0 flex flex-col">
         <div
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center text-center px-4 py-4"
+          // On a phone a hanzi card reaches up a little behind the header, so raised
+          // text above the box isn't cut off.
+          className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center text-center px-4 pb-4 ${isHanzi ? "-mt-4 pt-8 md:mt-0 md:pt-4" : "pt-4"}`}
           onClick={() => {
             // Mobile-only "tap anywhere" affordance — flips the card, then
             // (mirroring the desktop Space-bar behavior) grades it Good on
