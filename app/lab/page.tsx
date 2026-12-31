@@ -2,8 +2,13 @@ import { requirePage } from "@/lib/auth";
 import { canOpen } from "@/lib/pages";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import Link from "next/link";
-import { cardDueDiff } from "./hanzi/card-utils";
-import { type HanziCard } from "./hanzi/CharacterGrid";
+import type { CardSource } from "@/lib/card-fields";
+import { decksFor } from "@/lib/decks";
+import { nextMonthISO } from "@/lib/economy";
+import { HABIT_TZ } from "@/lib/habits";
+import { homeDayISO, homeDayNumber } from "@/lib/home-day";
+import { fetchReviewLogRows } from "@/lib/review-log";
+import { DAY_START_HOUR } from "./hanzi/card-utils";
 import { fetchMandarinData } from "./hanzi/fetch-mandarin-data";
 
 export const dynamic = "force-dynamic";
@@ -31,26 +36,46 @@ function formatInterval(minutes: number) {
 export default async function Overview() {
   const user = await requirePage("overview");
   const today = new Date();
-  const monthStart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
-  const twoWeeksAgo = new Date(today.getTime() - 14 * 86400_000).toISOString();
+  const todayISO = homeDayISO(today);
+  const monthStart = `${todayISO.slice(0, 7)}-01`;
+  const twoWeeksAgo = new Date(today.getTime() - 15 * 86400_000).toISOString();
 
-  const [mandarin, { data: economyTransactions }, { data: weights }, { data: habits }] = await Promise.all([
+  const [mandarin, recentReviews, { data: deckSettings }, { data: economyTransactions }, { data: weights }, { data: habits }] = await Promise.all([
     canOpen(user, "mandarin") ? fetchMandarinData(user) : null,
-    supabaseAdmin.from("economy_transactions").select("type, amount, description").eq("user_id", user.id).gte("occurred_on", monthStart),
+    // 25 hours covers the longest study day; today's are picked out below.
+    canOpen(user, "mandarin") ? fetchReviewLogRows(user.id, { since: new Date(today.getTime() - 25 * 3600_000).toISOString() }) : [],
+    user.isAdmin
+      ? supabaseAdmin.from("hanzi_settings").select("deck, max_reviews")
+      : supabaseAdmin.from("user_deck_settings").select("deck, max_reviews").eq("user_id", user.id),
+    supabaseAdmin.from("economy_transactions").select("type, amount, description").eq("user_id", user.id).gte("occurred_on", monthStart).lt("occurred_on", nextMonthISO(monthStart)),
     supabaseAdmin.from("health_weight_entries").select("weight_kg, created_at").eq("user_id", user.id).gte("created_at", twoWeeksAgo).order("created_at", { ascending: false }),
     supabaseAdmin.from("habits").select("id, name, interval_minutes, active").eq("user_id", user.id).order("created_at"),
   ]);
 
-  // Mandarin: same "due" as the Mandarin page's deck menu — review cards due
-  // today or overdue, across all four decks (before its per-session caps).
-  type Reviewable = { reps?: number | null; mod?: number | null; interval?: number | null };
-  const isDue = (c: Reviewable) => {
-    if ((c.reps ?? 0) <= 0) return false;
-    const diff = cardDueDiff(c as HanziCard);
-    return diff !== null && diff <= 0;
+  // Mandarin: the Due column of the deck list added up, so each deck's "Maximum
+  // reviews per day" counts here too.
+  type Reviewable = { reps?: number | null; mod?: number | null; interval?: number | null; type?: number | null };
+  const studyDay = (t: number) => homeDayNumber(t - DAY_START_HOUR * 3600_000);
+  const studyToday = studyDay(today.getTime());
+  const isDue = (c: Reviewable) =>
+    (c.reps ?? 0) > 0 && c.type !== 1 && c.type !== 3 && !!c.mod && !!c.interval && studyDay(c.mod * 1000) + c.interval <= studyToday;
+  const deckCards: Record<CardSource, Reviewable[]> = {
+    hanzi: mandarin?.cards ?? [],
+    hsk3: Object.values(mandarin?.hsk3Coverage.levels ?? {}).flat().filter(w => w.known),
+    random_words: (mandarin?.wordsPhrases ?? []).filter(w => w.source === "random_words"),
+    idioms: (mandarin?.wordsPhrases ?? []).filter(w => w.source === "idioms"),
   };
-  const hsk3Known = Object.values(mandarin?.hsk3Coverage.levels ?? {}).flat().filter(w => w.known);
-  const dueToday = [...(mandarin?.cards ?? []), ...hsk3Known, ...(mandarin?.wordsPhrases ?? [])].filter(c => isDue(c as Reviewable)).length;
+  const dueToday = decksFor(user.isAdmin).reduce((sum, deck) => {
+    const limit = deckSettings?.find(s => s.deck === deck)?.max_reviews ?? Infinity;
+    const reviewed = new Set(
+      recentReviews
+        .filter(r => r.source === deck && r.review_type === 1 && studyDay(new Date(r.reviewed_at).getTime()) === studyToday)
+        .map(r => r.db_id)
+    ).size;
+    // 9999 is the "no limit" setting.
+    const left = limit >= 9999 ? Infinity : Math.max(0, limit - reviewed);
+    return sum + Math.min(deckCards[deck].filter(isDue).length, left);
+  }, 0);
   const hanziKnown = (mandarin?.cards ?? []).filter(c => (c.reps ?? 0) > 0).length;
 
   // Same rules as the Economy page: Business and own-account transfers are
@@ -65,21 +90,18 @@ export default async function Overview() {
   const net = totalEarnings - totalSpending + businessNet;
 
   // Weight: latest entry, the last 7 days' average (today included) vs the 7 days before.
-  const weightRows = (weights ?? []).map(w => ({ kg: Number(w.weight_kg), at: new Date(w.created_at) }));
-  const weekStart = new Date(today);
-  weekStart.setHours(0, 0, 0, 0);
-  weekStart.setDate(weekStart.getDate() - 6);
-  const lastWeekStart = new Date(weekStart.getTime() - 7 * 86400_000);
+  const todayNumber = homeDayNumber(today);
+  const weightRows = (weights ?? []).map(w => ({ kg: Number(w.weight_kg), daysAgo: todayNumber - homeDayNumber(new Date(w.created_at)) }));
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
   const latestWeight = weightRows[0] ?? null;
-  const thisWeekAvg = avg(weightRows.filter(w => w.at >= weekStart).map(w => w.kg));
-  const lastWeekAvg = avg(weightRows.filter(w => w.at >= lastWeekStart && w.at < weekStart).map(w => w.kg));
+  const thisWeekAvg = avg(weightRows.filter(w => w.daysAgo < 7).map(w => w.kg));
+  const lastWeekAvg = avg(weightRows.filter(w => w.daysAgo >= 7 && w.daysAgo < 14).map(w => w.kg));
   const weekChange = thisWeekAvg != null && lastWeekAvg != null ? thisWeekAvg - lastWeekAvg : null;
-  const weighedToday = latestWeight != null && latestWeight.at.toDateString() === today.toDateString();
+  const weighedToday = latestWeight?.daysAgo === 0;
 
   const habitList = habits ?? [];
 
-  const year = today.getFullYear();
+  const year = todayISO.slice(0, 4);
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -111,7 +133,7 @@ export default async function Overview() {
         <Link href="/lab/economy" className={`group block ${card}`}>
           <CardHeader title="Economy" />
           <p className="text-xs text-zinc-400 dark:text-zinc-500 mb-1 text-center">
-            Net · {today.toLocaleDateString("en-GB", { month: "long" })}
+            Net · {today.toLocaleDateString("en-GB", { month: "long", timeZone: HABIT_TZ })}
           </p>
           <p className={`text-4xl font-bold text-center tabular-nums ${net < 0 ? "text-red-500 dark:text-red-400" : "text-emerald-700 dark:text-emerald-500"}`}>
             {numberFormat.format(net)} kr
