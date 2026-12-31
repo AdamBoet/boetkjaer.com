@@ -2,7 +2,8 @@
 
 import { useIsAdmin } from "@/app/components/UserContext";
 import { decksFor } from "@/lib/decks";
-import { useMemo, useRef, useState, useEffect, useLayoutEffect } from "react";
+import type { RecentReviews } from "@/lib/review-log";
+import { useMemo, useRef, useState, useEffect, useLayoutEffect, type RefObject } from "react";
 import { type HanziCard } from "./CharacterGrid";
 import { DIFFICULT_FROM, cardDueDiff, difficultyHue, difficultyScore, mostUrgentFirst, nextDifficulty, nextMomentum, studyDayKey, studyDayStart } from "./card-utils";
 import { type Hsk3Coverage, type Hsk3Word } from "./Hsk3Grid";
@@ -2458,6 +2459,40 @@ function ReviewSession({
   );
 }
 
+// What was studied in the current study day, for the counts in the deck list.
+export interface TodayCounts {
+  day: string;
+  stats: { count: number; minutes: number; secPerCard: number };
+  newToday: Record<DeckKey, number>;
+  newIds: Set<string>;
+  reviewed: Set<string>;
+}
+
+function countToday({ rows, seenBefore }: RecentReviews): TodayCounts {
+  const day = studyDayKey();
+  const isToday = (r: RecentReviews["rows"][number]) => studyDayKey(new Date(r.reviewed_at).getTime()) === day;
+  const todays = rows.filter(isToday);
+  const timeMs = todays.reduce((s, r) => s + r.time_taken_ms, 0);
+  // The rows can start before today: a card in those was seen before too.
+  const seen = new Set([...(seenBefore ?? []), ...rows.filter((r) => !isToday(r)).map((r) => `${r.source}:${r.db_id}`)]);
+  const newToday: Record<DeckKey, number> = { hanzi: 0, hsk3: 0, random_words: 0, idioms: 0 };
+  const newIds = new Set<string>();
+  for (const r of todays) {
+    const source = r.source as DeckKey;
+    if (r.review_type !== 0 || !(source in newToday) || seen.has(`${source}:${r.db_id}`)) continue;
+    const id = `${source === "hanzi" || source === "hsk3" ? source : "wp"}-${r.db_id}`;
+    if (!newIds.has(id)) newToday[source]++;
+    newIds.add(id);
+  }
+  return {
+    day,
+    stats: { count: todays.length, minutes: timeMs / 60000, secPerCard: todays.length > 0 ? timeMs / todays.length / 1000 : 0 },
+    newToday,
+    newIds,
+    reviewed: new Set(todays.filter((r) => r.review_type === 1).map((r) => `${r.source}:${r.db_id}`)),
+  };
+}
+
 export default function FlashcardTab({
   cards,
   hsk3Coverage,
@@ -2465,6 +2500,8 @@ export default function FlashcardTab({
   onJumpToCard,
   onReviewingChange,
   onCardUpdated,
+  recentReviews,
+  lastToday,
 }: {
   cards: HanziCard[];
   hsk3Coverage: Hsk3Coverage;
@@ -2472,6 +2509,8 @@ export default function FlashcardTab({
   onJumpToCard?: (card: { source: DeckKey; dbId: number | string }) => void;
   onReviewingChange?: (active: boolean) => void;
   onCardUpdated?: (source: DeckKey, dbId: number | string, patch: CardStatPatch) => void;
+  recentReviews?: RecentReviews | null; // loaded with the page
+  lastToday?: RefObject<TodayCounts | null>; // kept while another tab is open
 }) {
   const isAdmin = useIsAdmin();
   const [selectedDeck, setSelectedDeck] = useState<DeckKey | null>(null);
@@ -2574,8 +2613,9 @@ export default function FlashcardTab({
   // after a reload/re-entry later the same day, not just within the one
   // continuous session it first appeared in.
   const [newTodayIds, setNewTodayIds] = useState<Set<string>>(new Set());
-  // Whether newToday holds a real answer yet. Until the first fetch after a
-  // page load resolves, the menu leaves New blank: showing the full daily
+  // Whether newToday holds a real answer yet. Normally at once, from the counts
+  // that came with the page (see showToday). Without those the menu leaves New
+  // and a limited deck's Due blank until the fetch resolves: showing the full daily
   // limit (or a count saved on this device, outdated after studying on
   // another) flashed a wrong number before the right one. Stays true after
   // that, since handleCardUpdated keeps newToday current during a session.
@@ -2625,6 +2665,28 @@ export default function FlashcardTab({
     setNewToday((n) => ({ ...n, [source]: Math.max(0, n[source] + (introduced ? 1 : -1)) }));
   }
 
+  const countsDay = useRef(""); // the study day these counts are from
+  function showToday(t: TodayCounts) {
+    countsDay.current = t.day;
+    setTodayStats(t.stats);
+    setNewToday(t.newToday);
+    setNewTodayIds(t.newIds);
+    setReviewedToday(t.reviewed);
+    setNewTodayKnown(true);
+  }
+  // Fills in the counts the moment the page (or this tab) opens; the fetch
+  // below then confirms them. In an effect because the study day depends on the
+  // device's time zone, which the server render doesn't know.
+  useEffect(() => {
+    const known = lastToday?.current ?? (recentReviews ? countToday(recentReviews) : null);
+    if (known?.day === studyDayKey()) showToday(known);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (lastToday && newTodayKnown && todayStats)
+      lastToday.current = { day: countsDay.current, stats: todayStats, newToday, newIds: newTodayIds, reviewed: reviewedToday };
+  }, [lastToday, newTodayKnown, todayStats, newToday, newTodayIds, reviewedToday]);
+
   useEffect(() => {
     // Re-fetches every time the deck menu becomes visible again (including
     // right after finishing a review session, since selectedDeck going back
@@ -2649,38 +2711,8 @@ export default function FlashcardTab({
           setNewTodayKnown(true);
           return;
         }
-        const todayKey = studyDayKey();
-        const todays = (
-          d.rows as { reviewed_at: string; time_taken_ms: number; source: DeckKey; db_id: string; review_type: number }[]
-        ).filter((r) => studyDayKey(new Date(r.reviewed_at).getTime()) === todayKey);
-        const timeMs = todays.reduce((s, r) => s + r.time_taken_ms, 0);
-        setTodayStats({
-          count: todays.length,
-          minutes: timeMs / 60000,
-          secPerCard: todays.length > 0 ? timeMs / todays.length / 1000 : 0,
-        });
-
-        const seenByDeck: Record<DeckKey, Set<string>> = { hanzi: new Set(), hsk3: new Set(), random_words: new Set(), idioms: new Set() };
-        const idPrefix: Record<DeckKey, string> = { hanzi: "hanzi", hsk3: "hsk3", random_words: "wp", idioms: "wp" };
-        const newIds = new Set<string>();
-        const seenBefore = new Set<string>(Array.isArray(d.seenBefore) ? d.seenBefore : []);
-        for (const r of todays) {
-          if (r.review_type === 0 && seenByDeck[r.source] && !seenBefore.has(`${r.source}:${r.db_id}`)) {
-            seenByDeck[r.source].add(r.db_id);
-            newIds.add(`${idPrefix[r.source]}-${r.db_id}`);
-          }
-        }
-        const counts = {
-          hanzi: seenByDeck.hanzi.size,
-          hsk3: seenByDeck.hsk3.size,
-          random_words: seenByDeck.random_words.size,
-          idioms: seenByDeck.idioms.size,
-        };
-        setNewToday(counts);
-        setReviewedToday(new Set(todays.filter((r) => r.review_type === 1).map((r) => `${r.source}:${r.db_id}`)));
-        setNewTodayIds(newIds);
+        showToday(countToday(d));
         setNewTodayFetched(true);
-        setNewTodayKnown(true);
       })
       .catch(() => {
         setNewTodayFetched(true);

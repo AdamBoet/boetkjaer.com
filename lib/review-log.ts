@@ -47,3 +47,31 @@ export async function fetchReviewLogRows(userId: number, filters: { since?: stri
 
   return rows;
 }
+
+// Recent reviews for today's counts. `seenBefore` holds the "source:db_id" keys
+// of any learn-phase (review_type 0) card in the window that already has a
+// review from before `since`. A new card still in its learning steps across the
+// day start keeps logging review_type 0 the next day, so without this the
+// caller can't tell "introduced today" from "introduced yesterday, still
+// learning" using only the windowed rows.
+export interface RecentReviews {
+  rows: ReviewLogRow[];
+  seenBefore: string[];
+}
+
+export async function fetchRecentReviews(userId: number, since: string): Promise<RecentReviews> {
+  const rows = await fetchReviewLogRows(userId, { since });
+  const learnRows = rows.filter((r) => r.review_type === 0);
+  if (learnRows.length === 0) return { rows, seenBefore: [] };
+
+  const learnKeys = new Set(learnRows.map((r) => `${r.source}:${r.db_id}`));
+  const { data, error } = await supabaseAdmin
+    .from("review_log")
+    .select("source, db_id")
+    .eq("user_id", userId)
+    .lt("reviewed_at", since)
+    .in("db_id", [...new Set(learnRows.map((r) => String(r.db_id)))]);
+  if (error) throw new Error(error.message);
+  const seenBefore = [...new Set((data ?? []).map((r) => `${r.source}:${r.db_id}`))].filter((k) => learnKeys.has(k));
+  return { rows, seenBefore };
+}

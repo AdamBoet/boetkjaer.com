@@ -1,12 +1,12 @@
 "use client";
 
 import { useIsAdmin } from "@/app/components/UserContext";
-import { Fragment, useMemo, useState, useEffect } from "react";
+import { Fragment, useMemo, useRef, useState, useEffect } from "react";
 import { useTheme } from "next-themes";
 import { type HanziCard, type DeckWord } from "./CharacterGrid";
 import Hsk3Grid, { type Hsk3Coverage } from "./Hsk3Grid";
 import { LEVELS } from "./hsk3-levels";
-import FlashcardTab, { type WordPhrase, type DeckKey, type CardStatPatch, isNeverStudied } from "./FlashcardTab";
+import FlashcardTab, { type WordPhrase, type DeckKey, type CardStatPatch, type TodayCounts, isNeverStudied } from "./FlashcardTab";
 import { LearnedWordsProvider } from "./WordLookup";
 import HanziTab from "./HanziTab";
 import BrowseTab from "./BrowseTab";
@@ -15,6 +15,7 @@ import TextTab from "./TextTab";
 import SongsTab from "./SongsTab";
 import { useReviewing } from "../../components/ReviewingContext";
 import { enablePush, pushSupported } from "@/lib/push-client";
+import type { RecentReviews } from "@/lib/review-log";
 
 const NOTIFICATION_PROMPT_SEEN_KEY = "hanziNotificationPromptSeen";
 
@@ -92,13 +93,16 @@ export default function HanziDashboard({
   initialCards,
   hsk3Coverage: initialHsk3Coverage,
   wordsPhrases: initialWordsPhrases,
+  recentReviews,
 }: {
   initialStats: Stats;
   initialCards: HanziCard[];
   hsk3Coverage: Hsk3Coverage;
   wordsPhrases: WordPhrase[];
+  recentReviews: RecentReviews | null;
 }) {
   const isAdmin = useIsAdmin();
+  const lastToday = useRef<TodayCounts | null>(null);
   const [stats] = useState(initialStats);
   const [cards, setCards] = useState(initialCards);
   const [hsk3Coverage, setHsk3Coverage] = useState(initialHsk3Coverage);
@@ -293,6 +297,8 @@ export default function HanziDashboard({
           cards={cards}
           hsk3Coverage={hsk3Coverage}
           wordsPhrases={wordsPhrases}
+          recentReviews={recentReviews}
+          lastToday={lastToday}
           onJumpToCard={(c) => {
             // Jumping to Browse mid-review unmounts FlashcardTab (it only
             // renders while tab === "flashcards"), so nothing else would
