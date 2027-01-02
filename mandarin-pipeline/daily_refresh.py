@@ -56,7 +56,8 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(__file__))
 from supabase_helpers import sb_select, sb_insert, sb_request, upload_media, sweep_orphaned_audio, ENV, _CJK_RE, _SSL_CTX, next_negative_note_id  # noqa: E402
@@ -88,7 +89,7 @@ DEFAULT_SETTINGS = {
 
 
 def load_settings() -> dict:
-    rows = sb_select("hanzi_settings", "select=deck,word_count,sentence_max_chars,voice,new_cards")
+    rows = sb_select("hanzi_settings", "select=deck,word_count,sentence_max_chars,voice,new_cards,max_reviews")
     return {r["deck"]: r for r in rows}
 
 
@@ -104,20 +105,28 @@ def get_new_cards_target(settings: dict, deck: str) -> int:
     return value if value is not None else 0
 
 
+def get_max_reviews(settings: dict, deck: str) -> int | None:
+    """The deck's "Maximum reviews per day"; None = no limit (unset or 9999)."""
+    value = (settings.get(deck) or {}).get("max_reviews")
+    return None if value is None or value >= 9999 else value
+
+
 def sb_update_by(table: str, column: str, value, patch: dict):
     sb_request("PATCH", f"/rest/v1/{table}?{column}=eq.{urllib.parse.quote(str(value))}", body=patch)
 
 
 # --- Due-date logic (mirrors buildQueue in app/lab/hanzi/FlashcardTab.tsx) --
 
+def study_date(ts: float) -> date:
+    """The site's study day: Copenhagen time, starting at 02:00
+    (DAY_START_HOUR in app/lab/hanzi/card-utils.ts)."""
+    return (datetime.fromtimestamp(ts, tz=ZoneInfo("Europe/Copenhagen")).replace(tzinfo=None) - timedelta(hours=2)).date()
+
+
 def due_diff(mod, interval):
     if not mod or not interval:
         return None
-    r = datetime.fromtimestamp(mod)
-    due_day = datetime(r.year, r.month, r.day) + timedelta(days=interval)
-    today = datetime.now()
-    today_day = datetime(today.year, today.month, today.day)
-    return (due_day - today_day).days
+    return (study_date(mod) + timedelta(days=interval) - study_date(time.time())).days
 
 
 def is_due_today(card: dict) -> bool:
@@ -129,6 +138,29 @@ def is_due_today(card: dict) -> bool:
         return False
     dd = due_diff(card.get("mod"), card.get("interval"))
     return dd is not None and dd <= 0
+
+
+def within_daily_limit(cards: list[dict], max_reviews: int | None) -> list[dict]:
+    """The due cards that will actually come up today: all learning cards, plus
+    the most urgent reviews up to the deck's daily limit (same order as
+    mostUrgentFirst in app/lab/hanzi/card-utils.ts). Cards tied with the last
+    one are all included, since the site picks between those at random."""
+    due = [c for c in cards if is_due_today(c)]
+    if max_reviews is None:
+        return due
+
+    def urgency(c):
+        gap = max(1, c["interval"])
+        return (due_diff(c["mod"], c["interval"]) / gap, gap)
+
+    learning = [c for c in due if c.get("type") in (1, 3)]
+    reviews = sorted((c for c in due if c.get("type") not in (1, 3)), key=urgency)
+    if max_reviews <= 0:
+        reviews = []
+    elif len(reviews) > max_reviews:
+        cutoff = urgency(reviews[max_reviews - 1])
+        reviews = [c for c in reviews if urgency(c) <= cutoff]
+    return learning + reviews
 
 
 def needs_refresh(card: dict, generated_field: str) -> bool:
@@ -1253,6 +1285,9 @@ def refresh_hanzi(limit=None, settings=None):
         "select=note_id,character,pronunciation,front,mod,interval,reps,type,daily_words_generated_at,pronunciation_checked_at",
     )
     due_today_count = sum(1 for c in cards if is_due_today(c))
+    # Only cards that will come up today: one waiting beyond the daily limit
+    # gets its fresh words (and ElevenLabs audio) the night it makes the cut.
+    todays = {c["note_id"] for c in within_daily_limit(cards, get_max_reviews(settings, "hanzi"))}
     # daily_words is grouped one-group-per-reading (pick_example_words), so
     # a reading getting dropped/added by the nightly "Hanzi pronunciation
     # commonality check" routine can leave it out of sync with the current
@@ -1272,14 +1307,14 @@ def refresh_hanzi(limit=None, settings=None):
 
     due = [
         c for c in cards
-        if (is_due_today(c) and needs_refresh(c, "daily_words_generated_at"))
+        if (c["note_id"] in todays and needs_refresh(c, "daily_words_generated_at"))
         or pronunciation_rechecked_since_words(c)
         # cleared by sync_learned_readings after adding a reading
         or not c.get("daily_words_generated_at")
     ]
     if limit is not None:
         due = due[:limit]
-    print(f"hanzi_cards: {due_today_count} due today, {len(due)} need fresh words.")
+    print(f"hanzi_cards: {due_today_count} due, {len(todays)} within the daily limit, {len(due)} need fresh words.")
     ok = failed = 0
     for card in due:
         char = card["character"]
@@ -1891,6 +1926,9 @@ def build_deck_summary(settings: dict) -> tuple[str, int, int]:
         new, learn, due = classify(cards)
         # Same per-day cap the site applies (see newCardAllowance there).
         new = min(new, get_new_cards_target(settings, deck_key))
+        max_reviews = get_max_reviews(settings, deck_key)
+        if max_reviews is not None:
+            due = min(due, max_reviews)
         total_new += new
         total_learn += learn
         total_due += due
@@ -1969,22 +2007,21 @@ def main():
         raise
 
     screenshot_ok, screenshot_failed, screenshot_count = run_step("screenshots", process_screenshot_queue, (0, 0, 0))
-    hsk3_ok, hsk3_failed, hsk3_due = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
+    hsk3_ok, hsk3_failed, _ = run_step("hsk3 refresh", refresh_hsk3, (0, 0, 0))
     # New HSK cards are picked and given their first sentence by the Claude
     # routine; refresh_hsk3 above voices them.
     hsk3_added, hsk3_add_failed, hsk3_shortfall = 0, 0, 0
-    wp_ok, wp_failed, wp_due = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
+    wp_ok, wp_failed, _ = run_step("words_phrases refresh", refresh_words_phrases, (0, 0, 0))
     # Before the hanzi refresh, so a card that just gained a reading gets its
     # example words regrouped in the same run.
     run_step("hanzi readings", lambda _limit, _settings: sync_learned_readings(learned_index()), 0)
-    hanzi_ok, hanzi_failed, hanzi_due = run_step("hanzi refresh", refresh_hanzi, (0, 0, 0))
+    hanzi_ok, hanzi_failed, _ = run_step("hanzi refresh", refresh_hanzi, (0, 0, 0))
     hanzi_added, hanzi_add_failed, hanzi_shortfall = run_step("hanzi replenish", replenish_hanzi_new_cards, (0, 0, 0))
     # Every refresh uploads new audio under a fresh timestamped path and
     # repoints the row, orphaning the previous clip. Sweep after all writing
     # steps so nothing this run just uploaded is touched.
     run_step("audio sweep", lambda _limit, _settings: sweep_orphaned_audio(), None)
 
-    total_due = hsk3_due + wp_due + hanzi_due
     total_ok = screenshot_ok + hsk3_ok + wp_ok + hanzi_ok + hsk3_added + hanzi_added
     total_failed = (
         hsk3_failed + wp_failed + hanzi_failed + screenshot_failed
@@ -1999,7 +2036,6 @@ def main():
     if added_bits:
         parts.append("added " + ", ".join(added_bits))
     parts.append(f"{total_ok} updated")
-    parts.append(f"{total_due} due")
     if total_failed:
         parts.append(f"{total_failed} failed")
     if steps_crashed:
