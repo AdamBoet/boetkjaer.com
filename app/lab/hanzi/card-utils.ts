@@ -36,14 +36,24 @@ export function cardDueDiff(card: { mod?: number | null; interval?: number | nul
 }
 
 // Sort order for which due cards come first when a deck has more than its daily
-// limit: the longest wait compared with the card's own gap. A 1-day card one day
-// late has waited twice its gap and is probably forgotten; a 60-day card one day
-// late has barely moved. Anything overdue therefore comes before anything due
-// today, and cards due today go shortest gap first.
-export function mostUrgentFirst(a: { diff: number | null; interval?: number | null }, b: { diff: number | null; interval?: number | null }): number {
-  const gap = (c: { interval?: number | null }) => Math.max(1, c.interval ?? 1);
-  const late = (c: { diff: number | null; interval?: number | null }) => -(c.diff ?? 0) / gap(c);
-  return late(b) - late(a) || gap(a) - gap(b);
+// limit, due today and overdue alike:
+// 1. Cards with a gap of 1-2 days: just forgotten (or brand new), they only
+//    stick when they come back on time. The longest wait for its gap goes first.
+// 2. The rest by difficulty, hardest first: the ones that keep being forgotten.
+// Easy cards wait until there is room. mandarin-pipeline/daily_refresh.py has
+// the same order (within_daily_limit); change both.
+const SHORT_GAP = 2;
+
+type Waiting = { diff: number | null; interval?: number | null; difficulty?: number | null };
+
+export function mostUrgentFirst(a: Waiting, b: Waiting): number {
+  const gap = (c: Waiting) => Math.max(1, c.interval ?? 1);
+  const late = (c: Waiting) => -(c.diff ?? 0) / gap(c);
+  const short = (c: Waiting) => gap(c) <= SHORT_GAP;
+  if (short(a) !== short(b)) return short(a) ? -1 : 1;
+  const hardest = difficultyScore(b) - difficultyScore(a);
+  const longestWait = late(b) - late(a) || gap(a) - gap(b);
+  return short(a) ? longestWait || hardest : hardest || longestWait;
 }
 
 // How hard a card is, 0 (memorized) .. 1 (hardest). A running score, saved with

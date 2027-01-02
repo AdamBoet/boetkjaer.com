@@ -567,8 +567,8 @@ function fixedPosition(id: string): number {
 // Which new cards come today still follows fetch order (rank/frequency for
 // hanzi, which is intentional); due cards sit in their fixedPosition order,
 // with the new ones spread evenly between them (see spreadEvenly). Each list is
-// capped at `reviewsLimit`/`newCardsLimit` first; for due cards the most
-// overdue ones make the cut (see mostUrgentFirst). Learning cards always come:
+// capped at `reviewsLimit`/`newCardsLimit` first; for due cards the just
+// forgotten and the hardest make the cut (see mostUrgentFirst). Learning cards always come:
 // today's limit already counted them when they were reviewed. Fully deterministic, so
 // re-entering the same deck without grading anything gives the same session
 // back.
@@ -583,7 +583,7 @@ function buildQueue(
   reviewsLimit: number,
   newCardsLimit: number
 ): { queue: DueCard[]; pending: { card: DueCard; dueAt: number }[] } {
-  const due: { card: DueCard; diff: number | null; interval?: number | null }[] = [];
+  const due: { card: DueCard; diff: number | null; interval?: number | null; difficulty?: number | null }[] = [];
   const newOnes: DueCard[] = [];
   const learning: DueCard[] = [];
   const pending: { card: DueCard; dueAt: number }[] = [];
@@ -602,7 +602,7 @@ function buildQueue(
     }
     const diff = dueDiffFrom(card);
     if (isDueForReview(card.reps, diff)) {
-      due.push({ card: toDueCard(key, card, diff, false), diff, interval: card.interval });
+      due.push({ card: toDueCard(key, card, diff, false), diff, interval: card.interval, difficulty: card.difficulty });
     } else if (isNeverStudied(card.reps)) {
       newOnes.push(toDueCard(key, card, null, true));
     }

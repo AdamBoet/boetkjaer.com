@@ -151,7 +151,11 @@ def within_daily_limit(cards: list[dict], max_reviews: int | None) -> list[dict]
 
     def urgency(c):
         gap = max(1, c["interval"])
-        return (due_diff(c["mod"], c["interval"]) / gap, gap)
+        wait = due_diff(c["mod"], c["interval"]) / gap
+        difficulty = c.get("difficulty")
+        easy = -(0.25 if difficulty is None else difficulty)  # START_DIFFICULTY
+        # Just forgotten (gap of 1-2 days) first, then the hardest.
+        return (0, wait, gap, easy) if gap <= 2 else (1, easy, wait, gap)
 
     learning = [c for c in due if c.get("type") in (1, 3)]
     reviews = sorted((c for c in due if c.get("type") not in (1, 3)), key=urgency)
@@ -1284,6 +1288,13 @@ def refresh_hanzi(limit=None, settings=None):
         "hanzi_cards",
         "select=note_id,character,pronunciation,front,mod,interval,reps,type,daily_words_generated_at,pronunciation_checked_at",
     )
+    # The score only lives in card_progress; the daily limit sorts by it.
+    scores = {
+        r["card_id"]: r["difficulty"]
+        for r in sb_select_all("card_progress", "select=card_id,difficulty&user_id=eq.1&source=eq.hanzi&order=card_id")
+    }
+    for c in cards:
+        c["difficulty"] = scores.get(str(c["note_id"]))
     due_today_count = sum(1 for c in cards if is_due_today(c))
     # Only cards that will come up today: one waiting beyond the daily limit
     # gets its fresh words (and ElevenLabs audio) the night it makes the cut.
