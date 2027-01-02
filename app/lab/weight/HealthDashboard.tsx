@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { type WeightEntry } from "./types";
+import ChangeStat from "./ChangeStat";
 import WeightChart from "./WeightChart";
 
 const kgFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -172,17 +173,6 @@ export default function HealthDashboard({
   const weekAvg = weekEntries.length
     ? weekEntries.reduce((sum, e) => sum + e.weight_kg, 0) / weekEntries.length
     : null;
-  // Change vs the 7 days before that (days 7–13 ago).
-  const prevWeekStart = new Date(weekStart);
-  prevWeekStart.setDate(prevWeekStart.getDate() - 7);
-  const prevEntries = entries.filter(e => {
-    const t = new Date(e.created_at);
-    return t >= prevWeekStart && t < weekStart;
-  });
-  const prevAvg = prevEntries.length
-    ? prevEntries.reduce((sum, e) => sum + e.weight_kg, 0) / prevEntries.length
-    : null;
-  const weekChange = weekAvg != null && prevAvg != null ? weekAvg - prevAvg : null;
 
   return (
     <div className="max-w-2xl space-y-8">
@@ -240,29 +230,21 @@ export default function HealthDashboard({
       </form>
 
       {latest && (
-        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-6">
-          <div className="grid grid-cols-2 divide-x divide-zinc-100 dark:divide-zinc-800">
-            <div className="text-center px-2">
+        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none px-3 py-6 sm:p-6">
+          <div className="grid grid-cols-3 divide-x divide-zinc-100 dark:divide-zinc-800">
+            <div className="text-center px-1 sm:px-2">
               <p className="text-xs text-zinc-400 dark:text-zinc-500 mb-1">Today</p>
-              <p className="text-3xl sm:text-4xl font-bold tabular-nums">
+              <p className="text-xl sm:text-3xl font-bold tabular-nums whitespace-nowrap">
                 {today ? `${kgFormat.format(today.weight_kg)} kg` : "—"}
               </p>
             </div>
-            <div className="text-center px-2">
+            <div className="text-center px-1 sm:px-2">
               <p className="text-xs text-zinc-400 dark:text-zinc-500 mb-1">7-day average</p>
-              <p className="text-3xl sm:text-4xl font-bold tabular-nums">
+              <p className="text-xl sm:text-3xl font-bold tabular-nums whitespace-nowrap">
                 {weekAvg != null ? `${kgFormat.format(weekAvg)} kg` : "—"}
-                {weekChange != null && Math.abs(weekChange) >= 0.05 && (
-                  <span
-                    className={`ml-2 align-middle text-sm sm:text-base font-semibold ${weekChange > 0 ? "text-green-600 dark:text-green-500" : "text-red-500 dark:text-red-400"}`}
-                    title="vs the previous 7 days"
-                  >
-                    {weekChange > 0 ? "+" : "−"}
-                    {kgFormat.format(Math.abs(weekChange))}
-                  </span>
-                )}
               </p>
             </div>
+            <ChangeStat entries={entries} />
           </div>
         </div>
       )}

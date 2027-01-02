@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type WeightEntry } from "./types";
+import { nextWeek, weekNumber, weekStart } from "./weeks";
 
 type Range = "week" | "month" | "year";
 
@@ -12,39 +13,22 @@ const RANGES: { key: Range; label: string }[] = [
 ];
 
 const HEIGHT = 220;
-const PAD = { top: 12, right: 12, bottom: 28, left: 40 };
+const PAD = { top: 26, right: 12, bottom: 28, left: 40 };
+
+// A finger landing this close to a point (px) picks points instead of moving the chart.
+const TOUCH_RADIUS = 28;
 
 const kgFormat = new Intl.NumberFormat("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-// Start of the calendar period containing `t`: Monday-start week, 1st of month, or Jan 1.
-function periodStart(range: Range, t: number) {
-  const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  if (range === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  else if (range === "month") d.setDate(1);
-  else d.setMonth(0, 1);
-  return d.getTime();
+const SPAN: Record<Range, number> = { week: 7 * 864e5, month: 30 * 864e5, year: 365 * 864e5 };
+
+// The window a view opens on: the latest entry sits in the middle.
+function centredOn(range: Range, t: number) {
+  return { from: t - SPAN[range] / 2, to: t + SPAN[range] / 2 };
 }
 
-// Move `t` by `n` whole weeks / months / years (calendar-aware).
-function shift(range: Range, t: number, n: number) {
-  const d = new Date(t);
-  if (range === "week") d.setDate(d.getDate() + n * 7);
-  else if (range === "month") d.setMonth(d.getMonth() + n);
-  else d.setFullYear(d.getFullYear() + n);
-  return d.getTime();
-}
-
-function currentPeriod(range: Range) {
-  const from = periodStart(range, Date.now());
-  return { from, to: shift(range, from, 1) };
-}
-
-function windowLabel(range: Range, from: number, to: number) {
+function windowLabel(from: number, to: number) {
   const s = new Date(from);
-  const aligned = periodStart(range, from) === from && shift(range, from, 1) === to;
-  if (aligned && range === "year") return String(s.getFullYear());
-  if (aligned && range === "month") return s.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   const e = new Date(to - 1);
   const sameYear = s.getFullYear() === e.getFullYear();
   const sameMonth = sameYear && s.getMonth() === e.getMonth();
@@ -65,6 +49,7 @@ function niceStep(span: number, targetTicks: number) {
 // Ticks sit on fixed calendar dates so they glide with the data while panning.
 function xTicks(range: Range, from: number, to: number) {
   const ticks: { t: number; label: string }[] = [];
+  if (range === "month") return ticks; // labelled with week numbers instead
   const d = new Date(from);
   d.setHours(0, 0, 0, 0);
   if (range === "year") {
@@ -75,11 +60,7 @@ function xTicks(range: Range, from: number, to: number) {
   } else {
     for (; d.getTime() <= to; d.setDate(d.getDate() + 1)) {
       if (d.getTime() < from) continue;
-      if (range === "week") {
-        ticks.push({ t: d.getTime(), label: d.toLocaleDateString("en-GB", { weekday: "short" }) });
-      } else if ([1, 8, 15, 22, 29].includes(d.getDate())) {
-        ticks.push({ t: d.getTime(), label: d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) });
-      }
+      ticks.push({ t: d.getTime(), label: d.toLocaleDateString("en-GB", { weekday: "short" }) });
     }
   }
   return ticks;
@@ -87,11 +68,18 @@ function xTicks(range: Range, from: number, to: number) {
 
 export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
   const [range, setRange] = useState<Range>("week");
-  const [win, setWin] = useState(() => currentPeriod("week"));
+  const latest = Math.max(...entries.map(e => new Date(e.created_at).getTime()));
+  const [win, setWin] = useState(() => centredOn("week", latest));
+  // Re-centre when a newer weigh-in is logged (or the latest one is removed).
+  const [centredAt, setCentredAt] = useState(latest);
+  if (latest !== centredAt) {
+    setCentredAt(latest);
+    setWin(centredOn(range, latest));
+  }
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<{ x: number; y: number; from: number; to: number; swiping: boolean } | null>(null);
+  const dragRef = useRef<{ x: number; y: number; from: number; to: number; swiping: boolean; scrub: boolean } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -103,7 +91,7 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
   }, []);
 
   const { from, to } = win;
-  const maxTo = currentPeriod(range).to;
+  const maxTo = centredOn(range, latest).to;
   const atEnd = to >= maxTo;
 
   const all = useMemo(
@@ -114,13 +102,33 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
     [entries],
   );
 
+  // Average of all weigh-ins in each calendar week (Monday start), keyed by week start.
+  const weekAvgs = useMemo(() => {
+    const sums = new Map<number, { sum: number; n: number }>();
+    for (const p of all) {
+      const k = weekStart(p.t);
+      const s = sums.get(k) ?? { sum: 0, n: 0 };
+      s.sum += p.w;
+      s.n += 1;
+      sums.set(k, s);
+    }
+    return new Map([...sums].map(([k, s]) => [k, s.sum / s.n]));
+  }, [all]);
+
+  // The year view plots one point per week (its average, mid-week) instead of every weigh-in.
+  const weekly = useMemo(
+    () => [...weekAvgs].map(([k, w]) => ({ t: k + 3.5 * 864e5, w, id: k })),
+    [weekAvgs],
+  );
+  const series = range === "year" ? weekly : all;
+
   // Visible points, plus one neighbour on each side so the line runs off the edges.
-  const firstIn = all.findIndex(p => p.t >= from);
-  const lastIn = all.findLastIndex(p => p.t <= to);
-  const visible = firstIn !== -1 && lastIn >= firstIn ? all.slice(firstIn, lastIn + 1) : [];
-  const drawn = all.slice(
-    Math.max((firstIn === -1 ? all.length : firstIn) - 1, 0),
-    lastIn === -1 ? 0 : Math.min(lastIn + 2, all.length),
+  const firstIn = series.findIndex(p => p.t >= from);
+  const lastIn = series.findLastIndex(p => p.t <= to);
+  const visible = firstIn !== -1 && lastIn >= firstIn ? series.slice(firstIn, lastIn + 1) : [];
+  const drawn = series.slice(
+    Math.max((firstIn === -1 ? series.length : firstIn) - 1, 0),
+    lastIn === -1 ? 0 : Math.min(lastIn + 2, series.length),
   );
 
   const innerW = Math.max(width - PAD.left - PAD.right, 50);
@@ -148,20 +156,28 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
   const tickEvery = Math.max(1, Math.ceil((allTicks.length * 36) / innerW));
   const ticks = allTicks.filter((_, i) => i % tickEvery === 0);
 
+  // Every week touching the window (not used in the year view); x1/x2 are its edges cut to the plot area.
+  const weeks: { start: number; x1: number; x2: number; avg: number | undefined }[] = [];
+  for (let t = weekStart(from); range !== "year" && t < to; t = nextWeek(t)) {
+    weeks.push({
+      start: t,
+      x1: Math.max(x(t), PAD.left),
+      x2: Math.min(x(nextWeek(t)), PAD.left + innerW),
+      avg: weekAvgs.get(t),
+    });
+  }
 
   function selectRange(r: Range) {
     setRange(r);
-    setWin(currentPeriod(r));
+    setWin(centredOn(r, latest));
     setHover(null);
   }
 
   function step(n: number) {
     setHover(null);
     setWin(w => {
-      const nf = shift(range, w.from, n);
-      const nt = shift(range, w.to, n);
-      if (nt > maxTo) return { from: maxTo - (nt - nf), to: maxTo };
-      return { from: nf, to: nt };
+      const to = Math.min(w.to + n * SPAN[range], maxTo);
+      return { from: to - SPAN[range], to };
     });
   }
 
@@ -173,23 +189,34 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
     setHover(best);
   }
 
-  // Drag horizontally to pan continuously through time.
+  function touchesPoint(e: React.PointerEvent<HTMLDivElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - box.left;
+    const py = e.clientY - box.top;
+    return visible.some(p => Math.hypot(x(p.t) - px, y(p.w) - py) <= TOUCH_RADIUS);
+  }
+
+  // Drag horizontally to pan continuously through time. On touch, a drag that
+  // starts on a point slides from point to point and the chart stays still.
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    dragRef.current = { x: e.clientX, y: e.clientY, from, to, swiping: false };
+    const touch = e.pointerType !== "mouse";
+    const scrub = touch && touchesPoint(e);
+    dragRef.current = { x: e.clientX, y: e.clientY, from, to, swiping: false, scrub };
     e.currentTarget.setPointerCapture(e.pointerId);
-    hoverAt(e);
+    if (!touch || scrub) hoverAt(e);
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const d = dragRef.current;
     if (!d) { if (e.pointerType === "mouse") hoverAt(e); return; }
+    if (d.scrub) { hoverAt(e); return; }
     const dx = e.clientX - d.x;
     if (!d.swiping && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - d.y)) {
       d.swiping = true;
       setDragging(true);
       setHover(null);
     }
-    if (!d.swiping) { hoverAt(e); return; }
+    if (!d.swiping) { if (e.pointerType === "mouse") hoverAt(e); return; }
     const span = d.to - d.from;
     let dt = (-dx / innerW) * span;
     if (d.to + dt > maxTo) dt = maxTo - d.to;
@@ -202,6 +229,7 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
     if (e.pointerType !== "mouse") setHover(null);
   }
 
+  const tipHalf = range === "year" ? 125 : 60; // half the tooltip width, keeps it inside the card
   const hp = hover != null ? visible[hover] : null;
 
   return (
@@ -217,7 +245,7 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
             ‹
           </button>
           <span className="flex-1 sm:flex-none sm:min-w-[11rem] text-center text-sm font-medium tabular-nums">
-            {windowLabel(range, from, to)}
+            {windowLabel(from, to)}
           </span>
           <button
             type="button"
@@ -271,6 +299,9 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
               </text>
             </g>
           ))}
+          {weeks.filter(wk => wk.start >= from).map(wk => (
+            <line key={wk.start} x1={x(wk.start)} x2={x(wk.start)} y1={PAD.top - (range === "month" ? 0 : 18)} y2={PAD.top + innerH} className="stroke-zinc-300 dark:stroke-zinc-700" />
+          ))}
           {ticks.map(tk => (
             <text key={tk.t} x={x(tk.t)} y={HEIGHT - 8} textAnchor="middle" className="fill-zinc-400 dark:fill-zinc-500 text-[11px]">
               {tk.label}
@@ -280,9 +311,17 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
           <g clipPath="url(#weight-plot)">
             <path d={path} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className="stroke-emerald-700 dark:stroke-emerald-500" />
             {visible.length <= 60 && drawn.map(p => (
-              <circle key={p.id} cx={x(p.t)} cy={y(p.w)} r={3} className="fill-emerald-700 dark:fill-emerald-500" />
+              <circle key={p.id} cx={x(p.t)} cy={y(p.w)} r={range === "year" ? 2.5 : 3} className="fill-emerald-700 dark:fill-emerald-500" />
+            ))}
+            {weeks.map(wk => wk.avg != null && wk.x2 - wk.x1 > 2 && (
+              <line key={wk.start} x1={wk.x1 + 1} x2={wk.x2 - 1} y1={y(wk.avg)} y2={y(wk.avg)} strokeWidth={2} className="stroke-amber-500 dark:stroke-amber-400" />
             ))}
           </g>
+          {weeks.map(wk => wk.x2 - wk.x1 >= 30 && (
+            <text key={wk.start} x={(wk.x1 + wk.x2) / 2} y={range === "month" ? HEIGHT - 8 : PAD.top - 9} textAnchor="middle" className="fill-zinc-500 dark:fill-zinc-400 text-[11px] tabular-nums">
+              {wk.x2 - wk.x1 >= 56 ? "Week " : "W"}{weekNumber(wk.start)}
+            </text>
+          ))}
 
           {hp && (
             <g>
@@ -301,12 +340,19 @@ export default function WeightChart({ entries }: { entries: WeightEntry[] }) {
         {hp && (
           <div
             className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1.5 text-xs shadow-sm whitespace-nowrap"
-            style={{ left: Math.min(Math.max(x(hp.t), 60), width - 60) }}
+            style={{ left: Math.min(Math.max(x(hp.t), tipHalf), width - tipHalf) }}
           >
             <div className="font-semibold tabular-nums">{kgFormat.format(hp.w)} kg</div>
             <div className="text-zinc-400 dark:text-zinc-500">
-              {new Date(hp.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+              {range === "year"
+                ? `Week ${weekNumber(weekStart(hp.t))} avg, ${windowLabel(weekStart(hp.t), nextWeek(weekStart(hp.t)))}`
+                : new Date(hp.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
             </div>
+            {range !== "year" && (
+              <div className="text-amber-600 dark:text-amber-400 tabular-nums">
+                Week avg {kgFormat.format(weekAvgs.get(weekStart(hp.t)) ?? hp.w)} kg
+              </div>
+            )}
           </div>
         )}
       </div>
